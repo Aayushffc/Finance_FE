@@ -1,14 +1,87 @@
 import type {
+  AccountBalanceSummary,
+  AccountType,
+  AIObservabilityMetrics,
   ApiErrorBody,
+  AttachmentInspectionResponse,
+  AuthTokenResponse,
+  CategoryOverrideRequest,
+  CategoryTaxonomyResponse,
   ConnectionListResponse,
   ConnectionProvider,
+  CreditCardCreateRequest,
+  CreditCardCycleSummaryResponse,
+  CreditCardItem,
+  CreditCardListResponse,
+  CreditCardUpdateRequest,
+  DashboardOverviewResponse,
   DbHealthResponse,
   DisconnectResponse,
+  DuplicateScanResponse,
+  EmailSyncStateResponse,
+  FinancialAccountCreateRequest,
+  FinancialAccountItem,
+  FinancialAccountListResponse,
+  FinancialAccountUpdateRequest,
   FinancialConnection,
   GmailConnectResponse,
   GmailProfileVerifyResponse,
+  GmailSyncRequest,
+  GmailSyncSummaryResponse,
   HealthResponse,
-} from "@/types/integration";
+  IngestionJobListResponse,
+  MatchReviewQueueResponse,
+  MatchStatus,
+  MerchantAliasItem,
+  MerchantCreateRequest,
+  MerchantItem,
+  MerchantListResponse,
+  MerchantResolutionResponse,
+  MerchantUpdateRequest,
+  NormalizedTransactionResult,
+  PendingToSettledScanResponse,
+  RawRecordListResponse,
+  RecordStageRunResponse,
+  RecurrenceFrequency,
+  RecurringDetectionResponse,
+  RecurringForecastResponse,
+  RecurringPatternKind,
+  RefundMatchScanResponse,
+  ScheduledSpendCreateRequest,
+  ScheduledSpendItem,
+  ScheduledSpendListResponse,
+  ScheduledSpendUpdateRequest,
+  StatementCreateResponse,
+  StatementLineInput,
+  StatementProcessingStatus,
+  StatementReconcileLinesResponse,
+  StatementReconciliationResponse,
+  StatementListResponse,
+  StatementType,
+  StatementUploadRequest,
+  TransactionBatchCategorizeResponse,
+  TransactionCategorizationResult,
+  TransactionCategorizeApplyResponse,
+  TransactionCategorizeRequest,
+  TransactionCreateRequest,
+  TransactionCreateResponse,
+  TransactionDetailResponse,
+  TransactionDirection,
+  TransactionKind,
+  TransactionListResponse,
+  TransactionMatchItem,
+  TransactionMatchListResponse,
+  TransactionNormalizeRequest,
+  TransactionStatus,
+  TransactionUpdateRequest,
+  TransferCreateRequest,
+  TransferItem,
+  TransferListResponse,
+  TransferStatus,
+  TransferType,
+  UserProfile,
+  UserProfileUpdateRequest,
+} from "@/types/api";
 
 const API_BASE_URL = (
   process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8000"
@@ -18,6 +91,21 @@ const API_V1_PREFIX = process.env.NEXT_PUBLIC_API_V1_PREFIX ?? "/api/v1";
 
 export const BACKEND_ORIGIN = API_BASE_URL;
 export const API_ROOT = `${API_BASE_URL}${API_V1_PREFIX}`;
+export const ACCESS_TOKEN_STORAGE_KEY = "finsight_access_token";
+
+export function getStoredAccessToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY);
+}
+
+export function setStoredAccessToken(token: string | null): void {
+  if (typeof window === "undefined") return;
+  if (token) {
+    window.localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, token);
+  } else {
+    window.localStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
+  }
+}
 
 export class ApiClientError extends Error {
   readonly status: number;
@@ -43,16 +131,22 @@ export class ApiClientError extends Error {
   }
 }
 
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+export async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const url = `${API_ROOT}${path}`;
+  const token = getStoredAccessToken();
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    ...((init?.headers as Record<string, string> | undefined) ?? {}),
+  };
+  if (token && !headers.Authorization) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
   let response: Response;
   try {
     response = await fetch(url, {
       ...init,
-      headers: {
-        Accept: "application/json",
-        ...(init?.headers ?? {}),
-      },
+      headers,
       cache: "no-store",
     });
   } catch (err) {
@@ -88,6 +182,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   return parsed as T;
 }
 
+// Health
 export function fetchHealth(): Promise<HealthResponse> {
   return requestJson<HealthResponse>("/health");
 }
@@ -96,6 +191,60 @@ export function fetchDbHealth(): Promise<DbHealthResponse> {
   return requestJson<DbHealthResponse>("/health/db");
 }
 
+// Auth & User Profile
+export function registerUser(payload: {
+  email: string;
+  password: string;
+  full_name?: string;
+  default_currency?: string;
+  timezone?: string;
+}): Promise<AuthTokenResponse> {
+  return requestJson<AuthTokenResponse>("/auth/register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function loginUser(payload: {
+  email: string;
+  password: string;
+}): Promise<AuthTokenResponse> {
+  return requestJson<AuthTokenResponse>("/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function startGoogleLogin(options?: {
+  loginHint?: string;
+  nextUrl?: string;
+}): Promise<GmailConnectResponse> {
+  const params = new URLSearchParams();
+  if (options?.loginHint?.trim()) params.set("login_hint", options.loginHint.trim());
+  if (options?.nextUrl) params.set("next_url", options.nextUrl);
+  const query = params.toString();
+  return requestJson<GmailConnectResponse>(`/auth/google/start${query ? `?${query}` : ""}`);
+}
+
+export function fetchMe(): Promise<UserProfile> {
+  return requestJson<UserProfile>("/auth/me");
+}
+
+export function updateMe(payload: UserProfileUpdateRequest): Promise<UserProfile> {
+  return requestJson<UserProfile>("/auth/me", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function logoutUser(): Promise<{ logged_out: boolean }> {
+  return requestJson<{ logged_out: boolean }>("/auth/logout", { method: "POST" });
+}
+
+// Integrations (Gmail OAuth)
 export function listConnections(provider?: ConnectionProvider): Promise<ConnectionListResponse> {
   const qs = provider ? `?provider=${encodeURIComponent(provider)}` : "";
   return requestJson<ConnectionListResponse>(`/integrations${qs}`);
@@ -131,4 +280,597 @@ export function disconnectConnection(connectionId: string): Promise<DisconnectRe
   return requestJson<DisconnectResponse>(`/integrations/${encodeURIComponent(connectionId)}`, {
     method: "DELETE",
   });
+}
+
+// Ingestion & Sync
+export function syncGmailMessages(payload: GmailSyncRequest): Promise<GmailSyncSummaryResponse> {
+  return requestJson<GmailSyncSummaryResponse>("/ingestion/gmail/sync", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getSyncState(connectionId: string): Promise<EmailSyncStateResponse> {
+  return requestJson<EmailSyncStateResponse>(
+    `/ingestion/sync-state/${encodeURIComponent(connectionId)}`,
+  );
+}
+
+export function listIngestionJobs(options?: {
+  connectionId?: string;
+  limit?: number;
+}): Promise<IngestionJobListResponse> {
+  const params = new URLSearchParams();
+  if (options?.connectionId) params.set("connection_id", options.connectionId);
+  if (options?.limit) params.set("limit", String(options.limit));
+  const query = params.toString();
+  return requestJson<IngestionJobListResponse>(`/ingestion/jobs${query ? `?${query}` : ""}`);
+}
+
+export function retryIngestionJob(jobId: string): Promise<GmailSyncSummaryResponse> {
+  return requestJson<GmailSyncSummaryResponse>(
+    `/ingestion/jobs/${encodeURIComponent(jobId)}/retry`,
+    { method: "POST" },
+  );
+}
+
+// Dashboard Insights & AI Observability
+export function getDashboardOverview(months = 6): Promise<DashboardOverviewResponse> {
+  return requestJson<DashboardOverviewResponse>(`/insights/dashboard?months=${months}`);
+}
+
+export function getAIMetrics(): Promise<AIObservabilityMetrics> {
+  return requestJson<AIObservabilityMetrics>("/assistant/metrics");
+}
+
+function buildQuery(paramsObj: Record<string, string | number | boolean | null | undefined>): string {
+  const params = new URLSearchParams();
+  for (const [key, val] of Object.entries(paramsObj)) {
+    if (val !== undefined && val !== null && val !== "") {
+      params.set(key, String(val));
+    }
+  }
+  const qs = params.toString();
+  return qs ? `?${qs}` : "";
+}
+
+// =============================================================================
+// Batch 4: Transactions, Normalization, Merchants, Categorization & Review
+// =============================================================================
+
+export function listTransactions(filters?: {
+  account_id?: string;
+  kind?: TransactionKind;
+  direction?: TransactionDirection;
+  category?: string;
+  status?: TransactionStatus;
+  start_at?: string;
+  end_at?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<TransactionListResponse> {
+  return requestJson<TransactionListResponse>(`/transactions${buildQuery(filters ?? {})}`);
+}
+
+export function createTransaction(
+  payload: TransactionCreateRequest,
+): Promise<TransactionCreateResponse> {
+  return requestJson<TransactionCreateResponse>("/transactions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateTransaction(
+  transactionId: string,
+  payload: TransactionUpdateRequest,
+): Promise<TransactionDetailResponse> {
+  return requestJson<TransactionDetailResponse>(
+    `/transactions/${encodeURIComponent(transactionId)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function deleteTransaction(transactionId: string): Promise<void> {
+  return requestJson<void>(`/transactions/${encodeURIComponent(transactionId)}`, {
+    method: "DELETE",
+  });
+}
+
+export function normalizePreview(
+  payload: TransactionNormalizeRequest,
+): Promise<NormalizedTransactionResult> {
+  return requestJson<NormalizedTransactionResult>("/transactions/normalize", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function normalizeExistingTransaction(
+  transactionId: string,
+): Promise<TransactionDetailResponse> {
+  return requestJson<TransactionDetailResponse>(
+    `/transactions/${encodeURIComponent(transactionId)}/normalize`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        preserve_original_in_notes: true,
+        update_primary_source_reference: true,
+      }),
+    },
+  );
+}
+
+export function resolveTransactionMerchant(
+  transactionId: string,
+  applyCategoryIfEmpty = true,
+): Promise<TransactionDetailResponse> {
+  return requestJson<TransactionDetailResponse>(
+    `/transactions/${encodeURIComponent(transactionId)}/resolve-merchant?apply_category_if_empty=${applyCategoryIfEmpty}`,
+    { method: "POST" },
+  );
+}
+
+export function categorizeTransaction(
+  transactionId: string,
+  options?: { overwrite?: boolean; use_llm_fallback?: boolean; resolve_merchant_first?: boolean },
+): Promise<TransactionCategorizeApplyResponse> {
+  return requestJson<TransactionCategorizeApplyResponse>(
+    `/transactions/${encodeURIComponent(transactionId)}/categorize`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        overwrite: options?.overwrite ?? true,
+        use_llm_fallback: options?.use_llm_fallback ?? false,
+        resolve_merchant_first: options?.resolve_merchant_first ?? true,
+      }),
+    },
+  );
+}
+
+export function batchCategorizeTransactions(options?: {
+  limit?: number;
+  overwrite?: boolean;
+  use_llm_fallback?: boolean;
+}): Promise<TransactionBatchCategorizeResponse> {
+  return requestJson<TransactionBatchCategorizeResponse>("/transactions/categorize-batch", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      limit: options?.limit ?? 100,
+      overwrite: options?.overwrite ?? false,
+      use_llm_fallback: options?.use_llm_fallback ?? false,
+    }),
+  });
+}
+
+export function overrideTransactionCategory(
+  transactionId: string,
+  payload: CategoryOverrideRequest,
+): Promise<TransactionCategorizeApplyResponse> {
+  return requestJson<TransactionCategorizeApplyResponse>(
+    `/transactions/${encodeURIComponent(transactionId)}/category-override`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function listCategoryTaxonomy(): Promise<CategoryTaxonomyResponse> {
+  return requestJson<CategoryTaxonomyResponse>("/categories");
+}
+
+export function classifyTransactionPreview(
+  payload: TransactionCategorizeRequest,
+): Promise<TransactionCategorizationResult> {
+  return requestJson<TransactionCategorizationResult>("/categories/classify", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listMerchants(filters?: {
+  search?: string;
+  category?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<MerchantListResponse> {
+  return requestJson<MerchantListResponse>(`/merchants${buildQuery(filters ?? {})}`);
+}
+
+export function createMerchant(payload: MerchantCreateRequest): Promise<MerchantItem> {
+  return requestJson<MerchantItem>("/merchants", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateMerchant(
+  merchantId: string,
+  payload: MerchantUpdateRequest,
+): Promise<MerchantItem> {
+  return requestJson<MerchantItem>(`/merchants/${encodeURIComponent(merchantId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function addMerchantAlias(
+  merchantId: string,
+  rawPattern: string,
+): Promise<MerchantAliasItem> {
+  return requestJson<MerchantAliasItem>(
+    `/merchants/${encodeURIComponent(merchantId)}/aliases`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ raw_pattern: rawPattern, source_type: "manual" }),
+    },
+  );
+}
+
+export function mergeMerchants(
+  targetMerchantId: string,
+  sourceMerchantId: string,
+): Promise<MerchantItem> {
+  return requestJson<MerchantItem>(
+    `/merchants/${encodeURIComponent(targetMerchantId)}/merge`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source_merchant_id: sourceMerchantId }),
+    },
+  );
+}
+
+export function resolveMerchantText(payload: {
+  raw_merchant_name?: string;
+  description?: string;
+  auto_create?: boolean;
+}): Promise<MerchantResolutionResponse> {
+  return requestJson<MerchantResolutionResponse>("/merchants/resolve", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...payload, auto_create: payload.auto_create ?? false }),
+  });
+}
+
+// Review Queue & Raw Financial Records
+export function getMatchReviewQueue(filters?: {
+  limit?: number;
+  offset?: number;
+}): Promise<MatchReviewQueueResponse> {
+  return requestJson<MatchReviewQueueResponse>(
+    `/transaction-matches/review-queue${buildQuery(filters ?? {})}`,
+  );
+}
+
+export function listTransactionMatches(filters?: {
+  status?: MatchStatus;
+  limit?: number;
+  offset?: number;
+}): Promise<TransactionMatchListResponse> {
+  return requestJson<TransactionMatchListResponse>(
+    `/transaction-matches${buildQuery(filters ?? {})}`,
+  );
+}
+
+export function confirmTransactionMatch(
+  matchId: string,
+  reason?: string,
+): Promise<TransactionMatchItem> {
+  return requestJson<TransactionMatchItem>(
+    `/transaction-matches/${encodeURIComponent(matchId)}/confirm`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: reason || null }),
+    },
+  );
+}
+
+export function rejectTransactionMatch(
+  matchId: string,
+  reason?: string,
+): Promise<TransactionMatchItem> {
+  return requestJson<TransactionMatchItem>(
+    `/transaction-matches/${encodeURIComponent(matchId)}/reject`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: reason || null }),
+    },
+  );
+}
+
+export function scanDuplicates(autoMerge = false): Promise<DuplicateScanResponse> {
+  return requestJson<DuplicateScanResponse>("/transaction-matches/duplicates/scan", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      window_hours: 72,
+      auto_merge_high_confidence: autoMerge,
+      limit: 200,
+    }),
+  });
+}
+
+export function matchRefunds(autoConfirm = true): Promise<RefundMatchScanResponse> {
+  return requestJson<RefundMatchScanResponse>("/transaction-matches/refunds/match", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ lookback_days: 45, auto_confirm: autoConfirm, limit: 100 }),
+  });
+}
+
+export function matchPendingTransactions(
+  autoConfirmExact = true,
+): Promise<PendingToSettledScanResponse> {
+  return requestJson<PendingToSettledScanResponse>("/transaction-matches/pending/match", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ window_hours: 96, auto_confirm_exact: autoConfirmExact, limit: 200 }),
+  });
+}
+
+export function listRawRecords(filters?: {
+  processing_status?: string;
+  classification?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<RawRecordListResponse> {
+  return requestJson<RawRecordListResponse>(`/ingestion/records${buildQuery(filters ?? {})}`);
+}
+
+export function classifyPendingRawRecords(limit = 100): Promise<RecordStageRunResponse> {
+  return requestJson<RecordStageRunResponse>("/ingestion/records/classify", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ limit }),
+  });
+}
+
+export function extractPendingRawRecords(
+  useLlmFallback = false,
+  limit = 100,
+): Promise<RecordStageRunResponse> {
+  return requestJson<RecordStageRunResponse>("/ingestion/records/extract", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ limit, use_llm_fallback: useLlmFallback }),
+  });
+}
+
+export function retryFailedRawRecords(
+  useLlmFallback = false,
+  limit = 100,
+): Promise<RecordStageRunResponse> {
+  return requestJson<RecordStageRunResponse>("/ingestion/records/retry-failed", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ limit, use_llm_fallback: useLlmFallback }),
+  });
+}
+
+export function inspectRawAttachment(
+  recordId: string,
+  attachmentId: string,
+): Promise<AttachmentInspectionResponse> {
+  return requestJson<AttachmentInspectionResponse>(
+    `/ingestion/records/${encodeURIComponent(recordId)}/attachments/${encodeURIComponent(attachmentId)}/inspect`,
+    { method: "POST" },
+  );
+}
+
+// =============================================================================
+// Batch 5: Accounts, Credit Cards, Transfers, Statements & Recurring Cashflow
+// =============================================================================
+
+export function getAccountsSummary(): Promise<AccountBalanceSummary> {
+  return requestJson<AccountBalanceSummary>("/accounts/summary");
+}
+
+export function listAccounts(filters?: {
+  account_type?: AccountType;
+  active_only?: boolean;
+}): Promise<FinancialAccountListResponse> {
+  return requestJson<FinancialAccountListResponse>(`/accounts${buildQuery(filters ?? {})}`);
+}
+
+export function createAccount(
+  payload: FinancialAccountCreateRequest,
+): Promise<FinancialAccountItem> {
+  return requestJson<FinancialAccountItem>("/accounts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateAccount(
+  accountId: string,
+  payload: FinancialAccountUpdateRequest,
+): Promise<FinancialAccountItem> {
+  return requestJson<FinancialAccountItem>(`/accounts/${encodeURIComponent(accountId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listCreditCards(activeOnly = true): Promise<CreditCardListResponse> {
+  return requestJson<CreditCardListResponse>(
+    `/credit-cards${buildQuery({ active_only: activeOnly })}`,
+  );
+}
+
+export function createCreditCard(payload: CreditCardCreateRequest): Promise<CreditCardItem> {
+  return requestJson<CreditCardItem>("/credit-cards", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateCreditCard(
+  cardId: string,
+  payload: CreditCardUpdateRequest,
+): Promise<CreditCardItem> {
+  return requestJson<CreditCardItem>(`/credit-cards/${encodeURIComponent(cardId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getCreditCardCycle(cardId: string): Promise<CreditCardCycleSummaryResponse> {
+  return requestJson<CreditCardCycleSummaryResponse>(
+    `/credit-cards/${encodeURIComponent(cardId)}/cycle`,
+  );
+}
+
+export function listTransfers(filters?: {
+  transfer_type?: TransferType;
+  status?: TransferStatus;
+  account_id?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<TransferListResponse> {
+  return requestJson<TransferListResponse>(`/transfers${buildQuery(filters ?? {})}`);
+}
+
+export function createTransfer(payload: TransferCreateRequest): Promise<TransferItem> {
+  return requestJson<TransferItem>("/transfers", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function reverseTransfer(transferId: string, notes?: string): Promise<TransferItem> {
+  return requestJson<TransferItem>(`/transfers/${encodeURIComponent(transferId)}/reverse`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ notes: notes || null }),
+  });
+}
+
+export function listStatements(filters?: {
+  account_id?: string;
+  statement_type?: StatementType;
+  processing_status?: StatementProcessingStatus;
+  limit?: number;
+  offset?: number;
+}): Promise<StatementListResponse> {
+  return requestJson<StatementListResponse>(`/statements${buildQuery(filters ?? {})}`);
+}
+
+export function uploadStatement(
+  payload: StatementUploadRequest,
+): Promise<StatementCreateResponse> {
+  return requestJson<StatementCreateResponse>("/statements/upload", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function reconcileStatement(
+  statementId: string,
+): Promise<StatementReconciliationResponse> {
+  return requestJson<StatementReconciliationResponse>(
+    `/statements/${encodeURIComponent(statementId)}/reconcile`,
+  );
+}
+
+export function reconcileStatementLines(
+  statementId: string,
+  lines: StatementLineInput[],
+  createMissingTransactions = false,
+): Promise<StatementReconcileLinesResponse> {
+  return requestJson<StatementReconcileLinesResponse>(
+    `/statements/${encodeURIComponent(statementId)}/reconcile-lines`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        lines,
+        window_hours: 72,
+        create_missing_transactions: createMissingTransactions,
+      }),
+    },
+  );
+}
+
+export function listRecurringRules(filters?: {
+  pattern_kind?: RecurringPatternKind;
+  frequency?: RecurrenceFrequency;
+  active_only?: boolean;
+  limit?: number;
+  offset?: number;
+}): Promise<ScheduledSpendListResponse> {
+  return requestJson<ScheduledSpendListResponse>(`/recurring${buildQuery(filters ?? {})}`);
+}
+
+export function createRecurringRule(
+  payload: ScheduledSpendCreateRequest,
+): Promise<ScheduledSpendItem> {
+  return requestJson<ScheduledSpendItem>("/recurring", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateRecurringRule(
+  ruleId: string,
+  payload: ScheduledSpendUpdateRequest,
+): Promise<ScheduledSpendItem> {
+  return requestJson<ScheduledSpendItem>(`/recurring/${encodeURIComponent(ruleId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteRecurringRule(ruleId: string): Promise<void> {
+  return requestJson<void>(`/recurring/${encodeURIComponent(ruleId)}`, {
+    method: "DELETE",
+  });
+}
+
+export function detectRecurringPatterns(options?: {
+  account_id?: string | null;
+  min_occurrences?: number;
+  persist?: boolean;
+}): Promise<RecurringDetectionResponse> {
+  return requestJson<RecurringDetectionResponse>("/recurring/detect", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      account_id: options?.account_id ?? null,
+      min_occurrences: options?.min_occurrences ?? 2,
+      persist: options?.persist ?? true,
+    }),
+  });
+}
+
+export function getRecurringForecast(horizonDays = 30): Promise<RecurringForecastResponse> {
+  return requestJson<RecurringForecastResponse>(
+    `/recurring/forecast?horizon_days=${horizonDays}`,
+  );
 }

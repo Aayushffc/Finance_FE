@@ -1,10 +1,12 @@
 @import "tailwindcss";
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 body {
+  background-color: #f8fafc;
+  color: #0f172a;
   font-family:
     ui-sans-serif,
     system-ui,
