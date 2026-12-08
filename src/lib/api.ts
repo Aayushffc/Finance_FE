@@ -24,6 +24,7 @@ import type {
   DashboardOverviewResponse,
   DbHealthResponse,
   DisconnectResponse,
+  DiscoveredAccountHintsResponse,
   DocumentIndexingStatus,
   DocumentQueryRequest,
   DocumentQueryResponse,
@@ -40,11 +41,13 @@ import type {
   FinancialDocumentItem,
   FinancialDocumentListResponse,
   FinancialDocumentType,
+  GmailBackfillRequest,
   GmailConnectResponse,
   GmailProfileVerifyResponse,
   GmailSyncRequest,
   GmailSyncSummaryResponse,
   HealthResponse,
+  IngestionJob,
   IngestionJobListResponse,
   MatchReviewQueueResponse,
   MatchStatus,
@@ -58,8 +61,12 @@ import type {
   NormalizedTransactionResult,
   PdfDocumentIngestRequest,
   PendingToSettledScanResponse,
+  RagBatchPromoteResponse,
   RagSearchMode,
+  RawRecordBatchPromoteRequest,
+  RawRecordBatchPromoteResponse,
   RawRecordListResponse,
+  RawRecordTransactionCreateRequest,
   RecordStageRunResponse,
   RecurrenceFrequency,
   RecurringDetectionResponse,
@@ -311,6 +318,18 @@ export function syncGmailMessages(payload: GmailSyncRequest): Promise<GmailSyncS
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
+}
+
+export function enqueueGmailBackfill(payload: GmailBackfillRequest): Promise<IngestionJob> {
+  return requestJson<IngestionJob>("/ingestion/gmail/sync/jobs", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getIngestionJob(jobId: string): Promise<IngestionJob> {
+  return requestJson<IngestionJob>(`/ingestion/jobs/${encodeURIComponent(jobId)}`);
 }
 
 export function getSyncState(connectionId: string): Promise<EmailSyncStateResponse> {
@@ -706,6 +725,10 @@ export function getAccountsSummary(): Promise<AccountBalanceSummary> {
   return requestJson<AccountBalanceSummary>("/accounts/summary");
 }
 
+export function getDiscoveredAccountHints(): Promise<DiscoveredAccountHintsResponse> {
+  return requestJson<DiscoveredAccountHintsResponse>("/accounts/discovered-hints");
+}
+
 export function listAccounts(filters?: {
   account_type?: AccountType;
   active_only?: boolean;
@@ -1064,5 +1087,52 @@ export function runAgentEvaluationSuite(): Promise<AgentEvalReportResponse> {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({}),
+  });
+}
+
+// Batch 2 Promotion Helpers (Raw Record -> Ledger & Selective RAG)
+export function normalizeRawRecordPreview(
+  rawRecordId: string,
+): Promise<NormalizedTransactionResult> {
+  return requestJson<NormalizedTransactionResult>(
+    `/transactions/normalize-record/${encodeURIComponent(rawRecordId)}`,
+    { method: "POST" },
+  );
+}
+
+export function promoteRawRecordToTransaction(
+  rawRecordId: string,
+  payload: RawRecordTransactionCreateRequest,
+): Promise<TransactionCreateResponse> {
+  return requestJson<TransactionCreateResponse>(
+    `/transactions/from-raw-record/${encodeURIComponent(rawRecordId)}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function promoteRawRecordsBatch(
+  payload: RawRecordBatchPromoteRequest = {},
+): Promise<RawRecordBatchPromoteResponse> {
+  return requestJson<RawRecordBatchPromoteResponse>("/transactions/promote-batch", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function promoteDocumentsBatch(
+  options?: { limit?: number; auto_index?: boolean },
+): Promise<RagBatchPromoteResponse> {
+  return requestJson<RagBatchPromoteResponse>("/documents/promote-batch", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      limit: options?.limit ?? 100,
+      auto_index: options?.auto_index ?? true,
+    }),
   });
 }

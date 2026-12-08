@@ -34,23 +34,40 @@ export type IngestionJobStatus =
 
 export interface IngestionJob {
   id: string;
-  user_id: string;
   connection_id: string | null;
+  email_sync_id: string | null;
   job_type: string;
   status: IngestionJobStatus;
   search_query: string | null;
   cursor_before: string | null;
   cursor_after: string | null;
   page_token_checkpoint: string | null;
+  use_default_query: boolean;
+  auto_process: boolean;
+  use_llm_fallback: boolean;
   messages_discovered: number;
   messages_processed: number;
   messages_skipped: number;
   messages_failed: number;
   retry_count: number;
-  error_summary: string | null;
+  max_retries: number;
+  next_retry_at: string | null;
   started_at: string | null;
   completed_at: string | null;
+  error_code: string | null;
+  error_message: string | null;
+  error_details: Record<string, unknown> | null;
   created_at: string;
+  updated_at: string;
+}
+
+export interface GmailBackfillRequest {
+  connection_id: string;
+  query?: string | null;
+  lookback_days?: number;
+  use_default_query?: boolean;
+  auto_process?: boolean;
+  use_llm_fallback?: boolean;
 }
 
 export interface IngestionJobListResponse {
@@ -1397,4 +1414,60 @@ export interface DiscoveredAccountHintsResponse {
   items: DiscoveredAccountHint[];
   total: number;
   unlinked_count: number;
+}
+
+
+export interface RawRecordTransactionCreateRequest {
+  account_id: string;
+  direction: TransactionDirection;
+  kind: TransactionKind;
+  amount: string | number;
+  currency?: string | null;
+  occurred_at?: string | null;
+  merchant_name?: string | null;
+  description?: string | null;
+  category?: string | null;
+  subcategory?: string | null;
+  payment_method: PaymentMethod;
+  status?: TransactionStatus;
+  notes?: string | null;
+  confirm_potential_duplicates?: boolean;
+}
+
+export interface RawRecordBatchPromoteRequest {
+  limit?: number;
+  default_account_id?: string | null;
+  fallback_to_single_active_account?: boolean;
+  confirm_potential_duplicates?: boolean;
+  auto_categorize?: boolean;
+  use_llm_fallback?: boolean;
+}
+
+export interface UnmatchedRawRecordSummary {
+  record_id: string;
+  subject: string;
+  received_at: string;
+  account_hint: string | null;
+  amount: string | null;
+  reason: string;
+}
+
+export interface RawRecordBatchPromoteResponse {
+  scanned: number;
+  promoted: number;
+  skipped_existing: number;
+  needs_account_review: number;
+  duplicates_flagged: number;
+  skipped_incomplete: number;
+  transactions: TransactionDetailResponse[];
+  unmatched_records: UnmatchedRawRecordSummary[];
+}
+
+export interface RagBatchPromoteResponse {
+  scanned: number;
+  promoted: number;
+  unchanged: number;
+  skipped_noise: number;
+  embedded_chunks: number;
+  documents: FinancialDocumentItem[];
 }

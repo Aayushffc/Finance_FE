@@ -1,29 +1,36 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  ArrowRight,
   CheckCircle2,
+  DatabaseZap,
   ExternalLink,
+  Landmark,
+  Layers,
   Mail,
   RefreshCw,
-  RotateCcw,
   ShieldCheck,
   Trash2,
 } from "lucide-react";
 
+import { BackfillProgressBanner } from "@/components/connections/BackfillProgressBanner";
+import { SyncJobsTable, jobStatusTone } from "@/components/connections/SyncJobsTable";
 import { AppShell } from "@/components/layout/AppShell";
 import { useAuth } from "@/components/providers/AppProviders";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dropdown, type DropdownOption } from "@/components/ui/dropdown";
 import { Input, Label } from "@/components/ui/input";
 import { EmptyState, ErrorAlert, LoadingSkeleton } from "@/components/ui/state-views";
 import {
   ApiClientError,
   disconnectConnection,
+  enqueueGmailBackfill,
   getSyncState,
   listConnections,
   listIngestionJobs,
@@ -36,28 +43,14 @@ import { formatDateTime, formatRelativeTime } from "@/lib/utils";
 import type {
   GmailProfileVerifyResponse,
   GmailSyncSummaryResponse,
-  IngestionJobStatus,
 } from "@/types/api";
 
-function statusTone(status: string): "emerald" | "amber" | "rose" | "indigo" | "neutral" {
-  switch (status) {
-    case "active":
-    case "completed":
-      return "emerald";
-    case "running":
-    case "pending":
-      return "indigo";
-    case "partial_success":
-    case "expired":
-      return "amber";
-    case "failed":
-    case "revoked":
-    case "error":
-      return "rose";
-    default:
-      return "neutral";
-  }
-}
+const LOOKBACK_OPTIONS: DropdownOption<string>[] = [
+  { value: "30", label: "Last 30 days (1 month)", description: "Fast recent alerts" },
+  { value: "90", label: "Last 90 days (3 months)", description: "Recommended starter backfill" },
+  { value: "180", label: "Last 180 days (6 months)", description: "Half-year history" },
+  { value: "365", label: "Last 365 days (1 year)", description: "Full annual backfill" },
+];
 
 function ConnectionsContent() {
   const queryClient = useQueryClient();
@@ -65,14 +58,15 @@ function ConnectionsContent() {
   const { user } = useAuth();
 
   const [loginHint, setLoginHint] = useState("");
-  const [lookbackDays, setLookbackDays] = useState(90);
-  const [maxMessages, setMaxMessages] = useState(30);
+  const [lookbackDays, setLookbackDays] = useState("90");
+  const [maxMessages, setMaxMessages] = useState(50);
   const [autoProcess, setAutoProcess] = useState(true);
   const [useLlmFallback, setUseLlmFallback] = useState(false);
   const [fullSync, setFullSync] = useState(false);
   const [banner, setBanner] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
   const [verifyInfo, setVerifyInfo] = useState<GmailProfileVerifyResponse | null>(null);
   const [lastSyncResult, setLastSyncResult] = useState<GmailSyncSummaryResponse | null>(null);
+  const hadActiveJobRef = useRef(false);
 
   useEffect(() => {
     const gmailConnected = searchParams.get("gmail_connected");
@@ -105,7 +99,26 @@ function ConnectionsContent() {
   const jobsQuery = useQuery({
     queryKey: ["ingestion-jobs", user?.id],
     queryFn: () => listIngestionJobs({ limit: 15 }),
+    refetchInterval: (query) => {
+      const items = query.state.data?.items ?? [];
+      const hasActive = items.some((j) => j.status === "pending" || j.status === "running");
+      return hasActive ? 3000 : false;
+    },
   });
+
+  const jobs = jobsQuery.data?.items ?? [];
+  const hasActiveJob = jobs.some((j) => j.status === "pending" || j.status === "running");
+
+  // Refresh dependent queries once an active background job settles.
+  useEffect(() => {
+    if (hadActiveJobRef.current && !hasActiveJob) {
+      void queryClient.invalidateQueries({ queryKey: ["sync-state"] });
+      void queryClient.invalidateQueries({ queryKey: ["connections"] });
+      void queryClient.invalidateQueries({ queryKey: ["discovered-account-hints"] });
+      void queryClient.invalidateQueries({ queryKey: ["dashboard-overview"] });
+    }
+    hadActiveJobRef.current = hasActiveJob;
+  }, [hasActiveJob, queryClient]);
 
   const connectMutation = useMutation({
     mutationFn: () =>
@@ -142,25 +155,54 @@ function ConnectionsContent() {
     },
   });
 
+  const backfillMutation = useMutation({
+    mutationFn: () =>
+      enqueueGmailBackfill({
+        connection_id: primaryConnection!.id,
+        lookback_days: Number(lookbackDays) || 90,
+        use_default_query: true,
+        auto_process: autoProcess,
+        use_llm_fallback: useLlmFallback,
+      }),
+    onSuccess: (job) => {
+      setBanner({
+        tone: "ok",
+        text: `Background backfill queued (${lookbackDays} days). Live status will update automatically as your worker processes pages.`,
+      });
+      void queryClient.invalidateQueries({ queryKey: ["ingestion-jobs"] });
+      if (job.status === "completed") {
+        void queryClient.invalidateQueries({ queryKey: ["sync-state"] });
+      }
+    },
+    onError: (err) => {
+      setBanner({
+        tone: "err",
+        text:
+          err instanceof ApiClientError ? err.message : "Could not queue background backfill.",
+      });
+    },
+  });
+
   const syncMutation = useMutation({
-    mutationFn: (overrideFullSync?: boolean) =>
+    mutationFn: () =>
       syncGmailMessages({
         connection_id: primaryConnection!.id,
-        lookback_days: lookbackDays,
+        lookback_days: Number(lookbackDays) || 90,
         max_messages: maxMessages,
         auto_process: autoProcess,
         use_llm_fallback: useLlmFallback,
-        full_sync: overrideFullSync ?? fullSync,
+        full_sync: fullSync,
       }),
     onSuccess: (res) => {
       setLastSyncResult(res);
       setBanner({
         tone: "ok",
-        text: `Sync ${res.job_status}: fetched ${res.fetched_count}, classified ${res.classified_count}, extracted ${res.extracted_count}, skipped existing ${res.skipped_existing_count}.`,
+        text: `Quick sync ${res.job_status}: fetched ${res.fetched_count}, extracted ${res.extracted_count}, skipped ${res.skipped_existing_count}.`,
       });
       void queryClient.invalidateQueries({ queryKey: ["connections"] });
       void queryClient.invalidateQueries({ queryKey: ["sync-state"] });
       void queryClient.invalidateQueries({ queryKey: ["ingestion-jobs"] });
+      void queryClient.invalidateQueries({ queryKey: ["discovered-account-hints"] });
       void queryClient.invalidateQueries({ queryKey: ["dashboard-overview"] });
     },
     onError: (err) => {
@@ -207,6 +249,11 @@ function ConnectionsContent() {
     },
   });
 
+  const featuredBackfillJob =
+    jobs.find((j) => j.status === "pending" || j.status === "running") ??
+    jobs.find((j) => j.job_type === "full_backfill") ??
+    (jobs[0]?.status === "failed" || jobs[0]?.status === "partial_success" ? jobs[0] : null);
+
   const step1Done = Boolean(user);
   const step2Done = Boolean(activeConnection);
   const step3Done = Boolean(verifyInfo || syncStateQuery.data?.last_history_id);
@@ -217,13 +264,22 @@ function ConnectionsContent() {
   return (
     <AppShell
       title="Connections & Sync"
-      subtitle="Connect Gmail read-only via OAuth, trigger financial ingestion, and monitor sync jobs."
+      subtitle="Connect Gmail read-only via OAuth, queue background backfills, and monitor ingestion jobs."
       actions={
-        <Link href="/">
-          <Button variant="outline" size="sm">
-            Go to Dashboard
-          </Button>
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <Link href="/accounts">
+            <Button variant="outline" size="sm">
+              <Landmark className="h-4 w-4" />
+              Accounts
+            </Button>
+          </Link>
+          <Link href="/review-queue">
+            <Button size="sm">
+              <Layers className="h-4 w-4" />
+              Review Queue
+            </Button>
+          </Link>
+        </div>
       }
     >
       <div className="space-y-6">
@@ -236,6 +292,14 @@ function ConnectionsContent() {
               <span>{banner.text}</span>
             </div>
           )
+        ) : null}
+
+        {featuredBackfillJob ? (
+          <BackfillProgressBanner
+            job={featuredBackfillJob}
+            onRetry={(jobId) => retryJobMutation.mutate(jobId)}
+            retrying={retryJobMutation.isPending}
+          />
         ) : null}
 
         {/* Onboarding Flow Progress */}
@@ -266,11 +330,11 @@ function ConnectionsContent() {
                 },
                 {
                   step: 4,
-                  title: "Initial Sync",
+                  title: "Import History",
                   done: step4Done,
                   detail: syncStateQuery.data?.last_synced_at
                     ? `Updated ${formatRelativeTime(syncStateQuery.data.last_synced_at)}`
-                    : "Fetch & classify emails",
+                    : "Queue 3-month backfill",
                 },
               ].map((s) => (
                 <div
@@ -310,7 +374,7 @@ function ConnectionsContent() {
                   </CardDescription>
                 </div>
                 {primaryConnection ? (
-                  <Badge tone={statusTone(primaryConnection.status)}>
+                  <Badge tone={jobStatusTone(primaryConnection.status)}>
                     {primaryConnection.status}
                   </Badge>
                 ) : (
@@ -422,96 +486,121 @@ function ConnectionsContent() {
             </CardContent>
           </Card>
 
-          {/* Right: Run Financial Sync */}
+          {/* Right: Run Financial Sync & Background Backfill */}
           <Card>
             <CardHeader>
-              <CardTitle>Run Financial Data Sync</CardTitle>
+              <CardTitle>Import &amp; Sync Financial Emails</CardTitle>
               <CardDescription>
-                Fetch financial alerts &amp; statement emails from Gmail and run deterministic + optional
-                LLM extraction.
+                Use the background worker for multi-month history (1,000+ emails) or quick sync for
+                recent alerts.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               {!activeConnection ? (
                 <EmptyState
                   title="Connect Gmail first"
-                  description="Once your Gmail account is connected, you can trigger initial or incremental sync runs here."
+                  description="Once your Gmail account is connected, you can queue a background backfill or run a quick sync here."
                 />
               ) : (
                 <>
-                  <div className="grid grid-cols-2 gap-3">
+                  {/* Mode 1: Background Worker Backfill */}
+                  <div className="space-y-3 rounded-2xl border border-indigo-200 bg-indigo-50/40 p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-semibold text-slate-900">
+                          Background Historical Backfill
+                        </p>
+                        <p className="text-xs text-slate-600">
+                          Processes all financial pages safely with checkpointing and Gmail rate-limit
+                          pacing.
+                        </p>
+                      </div>
+                      <Badge tone="indigo">Recommended</Badge>
+                    </div>
+
                     <div className="space-y-1.5">
-                      <Label htmlFor="lookback-days">Lookback Days</Label>
-                      <Input
-                        id="lookback-days"
-                        type="number"
-                        min={1}
-                        max={3650}
+                      <Label htmlFor="lookback-dropdown">Lookback Window</Label>
+                      <Dropdown
+                        id="lookback-dropdown"
                         value={lookbackDays}
-                        onChange={(e) => setLookbackDays(Number(e.target.value) || 90)}
+                        onChange={setLookbackDays}
+                        options={LOOKBACK_OPTIONS}
                       />
                     </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="max-messages">Max Messages</Label>
-                      <Input
-                        id="max-messages"
-                        type="number"
-                        min={1}
-                        max={500}
-                        value={maxMessages}
-                        onChange={(e) => setMaxMessages(Number(e.target.value) || 30)}
-                      />
-                    </div>
-                  </div>
 
-                  <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
-                    <label className="flex cursor-pointer items-center gap-2 text-slate-700">
-                      <input
-                        type="checkbox"
-                        checked={autoProcess}
-                        onChange={(e) => setAutoProcess(e.target.checked)}
-                        className="rounded border-slate-300 text-emerald-600"
-                      />
-                      Auto-classify &amp; extract transaction candidates immediately
-                    </label>
-                    <label className="flex cursor-pointer items-center gap-2 text-slate-700">
-                      <input
-                        type="checkbox"
-                        checked={useLlmFallback}
-                        onChange={(e) => setUseLlmFallback(e.target.checked)}
-                        className="rounded border-slate-300 text-indigo-600"
-                      />
-                      Enable Groq LLM fallback when regex misses fields
-                    </label>
-                    <label className="flex cursor-pointer items-center gap-2 text-slate-700">
-                      <input
-                        type="checkbox"
-                        checked={fullSync}
-                        onChange={(e) => setFullSync(e.target.checked)}
-                        className="rounded border-slate-300 text-slate-600"
-                      />
-                      Force full query search (ignore saved historyId cursor)
-                    </label>
-                  </div>
-
-                  <div className="grid gap-2.5 sm:grid-cols-2">
                     <Button
-                      variant="secondary"
-                      loading={syncMutation.isPending}
-                      onClick={() => syncMutation.mutate(undefined)}
                       className="w-full"
+                      loading={backfillMutation.isPending}
+                      onClick={() => backfillMutation.mutate()}
                     >
-                      <RefreshCw className="h-4 w-4" />
-                      Sync New Emails
+                      <DatabaseZap className="h-4 w-4" />
+                      Queue {lookbackDays}-Day Background Backfill
                     </Button>
+                  </div>
+
+                  {/* Mode 2: Quick Synchronous Check */}
+                  <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+                          Quick Incremental Sync
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          Fetches the latest batch immediately (capped up to 500 emails per request).
+                        </p>
+                      </div>
+                      <div className="w-24 shrink-0">
+                        <Input
+                          id="max-messages"
+                          type="number"
+                          min={1}
+                          max={500}
+                          value={maxMessages}
+                          onChange={(e) => setMaxMessages(Number(e.target.value) || 50)}
+                          aria-label="Max messages"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-2 text-xs">
+                      <label className="flex cursor-pointer items-center gap-2 text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={autoProcess}
+                          onChange={(e) => setAutoProcess(e.target.checked)}
+                          className="rounded border-slate-300 text-emerald-600"
+                        />
+                        Auto-classify &amp; extract transaction candidates immediately
+                      </label>
+                      <label className="flex cursor-pointer items-center gap-2 text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={useLlmFallback}
+                          onChange={(e) => setUseLlmFallback(e.target.checked)}
+                          className="rounded border-slate-300 text-indigo-600"
+                        />
+                        Enable Groq LLM fallback when regex misses fields (recommended only for small
+                        batches)
+                      </label>
+                      <label className="flex cursor-pointer items-center gap-2 text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={fullSync}
+                          onChange={(e) => setFullSync(e.target.checked)}
+                          className="rounded border-slate-300 text-slate-600"
+                        />
+                        Force full query search on quick sync (ignore historyId cursor)
+                      </label>
+                    </div>
+
                     <Button
                       variant="outline"
                       loading={syncMutation.isPending}
-                      onClick={() => syncMutation.mutate(true)}
+                      onClick={() => syncMutation.mutate()}
                       className="w-full"
                     >
-                      <RotateCcw className="h-4 w-4" />
-                      Run Full Historical Scan
+                      <RefreshCw className="h-4 w-4" />
+                      Sync Latest Emails Now
                     </Button>
                   </div>
 
@@ -520,39 +609,38 @@ function ConnectionsContent() {
                       <div className="grid grid-cols-3 gap-2 rounded-xl border border-indigo-200 bg-indigo-50/70 p-3 text-center text-xs">
                         <div>
                           <p className="text-[11px] text-indigo-600">Fetched</p>
-                          <p className="font-bold text-slate-900">{lastSyncResult.fetched_count}</p>
+                          <p className="font-bold tabular-nums text-slate-900">
+                            {lastSyncResult.fetched_count}
+                          </p>
                         </div>
                         <div>
                           <p className="text-[11px] text-indigo-600">Extracted</p>
-                          <p className="font-bold text-slate-900">{lastSyncResult.extracted_count}</p>
+                          <p className="font-bold tabular-nums text-slate-900">
+                            {lastSyncResult.extracted_count}
+                          </p>
                         </div>
                         <div>
                           <p className="text-[11px] text-indigo-600">Ignored/Skip</p>
-                          <p className="font-bold text-slate-900">
+                          <p className="font-bold tabular-nums text-slate-900">
                             {lastSyncResult.ignored_count + lastSyncResult.skipped_existing_count}
                           </p>
                         </div>
                       </div>
 
-                      <p className="text-[11px] text-slate-500">
-                        Mode: <span className="font-mono text-slate-700">{lastSyncResult.sync_mode}</span>{" "}
-                        ({lastSyncResult.job_type})
-                      </p>
-
                       {lastSyncResult.fetched_count === 0 &&
                       lastSyncResult.sync_mode === "incremental_history" ? (
                         <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs text-amber-900">
                           No new emails arrived after cursor{" "}
-                          <span className="font-mono">{lastSyncResult.sync_cursor ?? "n/a"}</span>. Use{" "}
-                          <span className="font-semibold">Run Full Historical Scan</span> above to scan the
-                          last {lookbackDays} days of financial emails.
+                          <span className="font-mono">{lastSyncResult.sync_cursor ?? "n/a"}</span>.
+                          Use <span className="font-semibold">Queue Background Backfill</span> above
+                          to scan the last {lookbackDays} days.
                         </div>
                       ) : null}
 
                       {lastSyncResult.records.length > 0 ? (
-                        <div className="max-h-56 space-y-2 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                        <div className="max-h-48 space-y-2 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/70 p-3">
                           <p className="text-[11px] font-semibold uppercase text-slate-500">
-                            Fetched Emails ({lastSyncResult.records.length})
+                            Latest Fetched Emails ({lastSyncResult.records.length})
                           </p>
                           <ul className="divide-y divide-slate-200 text-xs">
                             {lastSyncResult.records.map((rec) => (
@@ -561,7 +649,7 @@ function ConnectionsContent() {
                                   <p className="line-clamp-1 font-medium text-slate-900">
                                     {rec.subject || "(No subject)"}
                                   </p>
-                                  <Badge tone={statusTone(rec.processing_status)}>
+                                  <Badge tone={jobStatusTone(rec.processing_status)}>
                                     {rec.processing_status}
                                   </Badge>
                                 </div>
@@ -580,6 +668,28 @@ function ConnectionsContent() {
                       ) : null}
                     </div>
                   ) : null}
+
+                  {/* Guided Next Steps */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 px-3.5 py-2.5 text-xs">
+                    <span className="font-medium text-emerald-950">
+                      After emails sync, review detected accounts or promote alerts to your ledger:
+                    </span>
+                    <div className="flex flex-wrap gap-2">
+                      <Link
+                        href="/accounts"
+                        className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:text-emerald-800"
+                      >
+                        Accounts <ArrowRight className="h-3.5 w-3.5" />
+                      </Link>
+                      <span className="text-emerald-300">|</span>
+                      <Link
+                        href="/review-queue"
+                        className="inline-flex items-center gap-1 font-semibold text-indigo-700 hover:text-indigo-800"
+                      >
+                        Review Queue <ArrowRight className="h-3.5 w-3.5" />
+                      </Link>
+                    </div>
+                  </div>
                 </>
               )}
             </CardContent>
@@ -588,81 +698,29 @@ function ConnectionsContent() {
 
         {/* Sync History & Retries */}
         <Card>
-          <CardHeader>
-            <CardTitle>Ingestion Jobs &amp; Sync History</CardTitle>
-            <CardDescription>
-              Checkpointed sync jobs with automatic recovery or manual retry on failures.
-            </CardDescription>
+          <CardHeader className="flex flex-row items-center justify-between">
+            <div>
+              <CardTitle>Ingestion Jobs &amp; Sync History</CardTitle>
+              <CardDescription>
+                Checkpointed sync &amp; worker backfill jobs. Active jobs poll every 3 seconds.
+              </CardDescription>
+            </div>
+            {hasActiveJob ? <Badge tone="indigo">Live Polling</Badge> : null}
           </CardHeader>
           <CardContent>
             {jobsQuery.isLoading ? (
               <LoadingSkeleton className="h-32 w-full" />
-            ) : !jobsQuery.data?.items.length ? (
+            ) : !jobs.length ? (
               <EmptyState
                 title="No ingestion jobs yet"
-                description="Trigger your first Gmail synchronization above to inspect job status and counters."
+                description="Queue a background backfill or run a quick sync above to inspect job status and counters."
               />
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase">
-                    <tr>
-                      <th className="py-2.5 pr-4">Job Type</th>
-                      <th className="py-2.5 pr-4">Status</th>
-                      <th className="py-2.5 pr-4">Discovered</th>
-                      <th className="py-2.5 pr-4">Processed</th>
-                      <th className="py-2.5 pr-4">Skipped / Failed</th>
-                      <th className="py-2.5 pr-4">Started</th>
-                      <th className="py-2.5 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {jobsQuery.data.items.map((job) => {
-                      const canRetry = (
-                        ["failed", "partial_success"] as IngestionJobStatus[]
-                      ).includes(job.status);
-                      return (
-                        <tr key={job.id} className="hover:bg-slate-50/70">
-                          <td className="py-2.5 pr-4 font-medium text-slate-900">
-                            {job.job_type}
-                          </td>
-                          <td className="py-2.5 pr-4">
-                            <Badge tone={statusTone(job.status)}>{job.status}</Badge>
-                          </td>
-                          <td className="py-2.5 pr-4 text-slate-700">{job.messages_discovered}</td>
-                          <td className="py-2.5 pr-4 font-medium text-emerald-700">
-                            {job.messages_processed}
-                          </td>
-                          <td className="py-2.5 pr-4 text-slate-600">
-                            {job.messages_skipped} /{" "}
-                            <span className={job.messages_failed > 0 ? "font-semibold text-rose-600" : ""}>
-                              {job.messages_failed}
-                            </span>
-                          </td>
-                          <td className="py-2.5 pr-4 text-slate-500">
-                            {formatDateTime(job.started_at ?? job.created_at)}
-                          </td>
-                          <td className="py-2.5 text-right">
-                            {canRetry ? (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                loading={retryJobMutation.isPending}
-                                onClick={() => retryJobMutation.mutate(job.id)}
-                              >
-                                <RotateCcw className="h-3.5 w-3.5" />
-                                Retry
-                              </Button>
-                            ) : (
-                              <span className="text-[11px] text-slate-400">—</span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+              <SyncJobsTable
+                jobs={jobs}
+                onRetry={(jobId) => retryJobMutation.mutate(jobId)}
+                retrying={retryJobMutation.isPending}
+              />
             )}
           </CardContent>
         </Card>
