@@ -1042,3 +1042,359 @@ export interface RecurringForecastResponse {
   net_projected_cashflow: string;
   items: ExpectedRecurringTransaction[];
 }
+
+
+// =============================================================================
+// Batch 6: Financial Document Intelligence & Hybrid RAG
+// =============================================================================
+
+export type FinancialDocumentType =
+  | "bank_statement"
+  | "credit_card_statement"
+  | "invoice"
+  | "receipt"
+  | "financial_email"
+  | "subscription_notice"
+  | "bank_notice"
+  | "fee_explanation"
+  | "tax_document"
+  | "other";
+
+export type DocumentSourceOrigin =
+  | "gmail_email"
+  | "statement_pdf"
+  | "uploaded_pdf"
+  | "manual_text";
+
+export type DocumentIndexingStatus =
+  | "pending"
+  | "chunked"
+  | "embedded"
+  | "skipped"
+  | "failed";
+
+export interface DocumentChunkItem {
+  id: string;
+  document_id: string;
+  chunk_index: number;
+  section_type: string;
+  page_number: number | null;
+  chunk_text: string;
+  token_count: number;
+  chunk_hash: string;
+  has_embedding: boolean;
+  chunk_metadata: Record<string, unknown>;
+}
+
+export interface FinancialDocumentItem {
+  id: string;
+  account_id: string | null;
+  statement_id: string | null;
+  raw_financial_record_id: string | null;
+  document_type: FinancialDocumentType;
+  source_origin: DocumentSourceOrigin;
+  title: string;
+  document_date: string | null;
+  source_ref: string;
+  content_hash: string;
+  clean_text: string;
+  page_count: number | null;
+  indexing_status: DocumentIndexingStatus;
+  embedding_model: string | null;
+  embedding_version: string | null;
+  chunk_count: number;
+  doc_metadata: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+  chunks: DocumentChunkItem[];
+}
+
+export interface FinancialDocumentListResponse {
+  items: FinancialDocumentItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface TextDocumentIngestRequest {
+  title: string;
+  raw_text: string;
+  source_ref: string;
+  document_type?: FinancialDocumentType | null;
+  account_id?: string | null;
+  auto_index?: boolean;
+}
+
+export interface PdfDocumentIngestRequest {
+  title: string;
+  file_name: string;
+  content_base64: string;
+  source_ref?: string | null;
+  document_type?: FinancialDocumentType | null;
+  account_id?: string | null;
+  password?: string | null;
+  auto_index?: boolean;
+}
+
+export interface FinancialDocumentIngestResponse {
+  document: FinancialDocumentItem | null;
+  skipped: boolean;
+  skip_reason: string | null;
+  unchanged: boolean;
+  embedded_chunks: number;
+}
+
+export interface EmbedDocumentResponse {
+  document_id: string;
+  indexing_status: DocumentIndexingStatus;
+  chunk_count: number;
+  embedded_chunks: number;
+  skipped_unchanged: boolean;
+  embedding_model: string | null;
+  embedding_version: string | null;
+}
+
+export type RagSearchMode = "hybrid" | "semantic" | "keyword";
+
+export interface RetrievedChunkItem {
+  chunk_id: string;
+  document_id: string;
+  document_title: string;
+  document_type: FinancialDocumentType;
+  source_origin: DocumentSourceOrigin;
+  document_date: string | null;
+  chunk_index: number;
+  section_type: string;
+  page_number: number | null;
+  chunk_text: string;
+  token_count: number;
+  semantic_score: number | null;
+  keyword_score: number | null;
+  hybrid_score: number;
+  rerank_score: number | null;
+  chunk_metadata: Record<string, unknown>;
+}
+
+export interface DocumentSearchResponse {
+  query: string;
+  mode: string;
+  total_hits: number;
+  results: RetrievedChunkItem[];
+}
+
+export interface DocumentCitationItem {
+  citation_label: string;
+  document_id: string;
+  document_title: string;
+  document_type: FinancialDocumentType;
+  source_origin: DocumentSourceOrigin;
+  document_date: string | null;
+  chunk_id: string;
+  chunk_index: number;
+  section_type: string;
+  page_number: number | null;
+  excerpt: string;
+  relevance_score: number;
+}
+
+export interface DocumentQueryRequest {
+  question: string;
+  mode?: RagSearchMode;
+  top_k?: number;
+  min_similarity?: number;
+  rerank?: boolean;
+  generate_answer?: boolean;
+  document_types?: FinancialDocumentType[] | null;
+}
+
+export interface DocumentQueryResponse {
+  question: string;
+  mode: string;
+  reranked: boolean;
+  evidence: RetrievedChunkItem[];
+  citations: DocumentCitationItem[];
+  answer: string | null;
+  answer_generated: boolean;
+  sufficient_evidence: boolean;
+  used_citation_labels: string[];
+  evidence_boundary_note: string;
+}
+
+// =============================================================================
+// Batch 7: LangGraph Assistant, Conversations, AI Tools, MCP & Evaluation
+// =============================================================================
+
+export type AgentIntent = "sql_ledger" | "document_rag" | "hybrid" | "general";
+export type AgentConfidence = "high" | "medium" | "low";
+
+export interface AgentToolTraceItem {
+  step: number;
+  tool_name: string;
+  data_source: "sql_ledger" | "document_rag" | "unknown";
+  arguments: Record<string, unknown>;
+  source_summary: string;
+  warnings: string[];
+  success: boolean;
+  error: string | null;
+}
+
+export interface AgentAnswerResponse {
+  question: string;
+  answer: string;
+  intent: AgentIntent;
+  grounded: boolean;
+  confidence: AgentConfidence;
+  needs_clarification: boolean;
+  clarification_questions: string[];
+  used_tools: string[];
+  tool_calls_count: number;
+  sources: string[];
+  citations: DocumentCitationItem[];
+  warnings: string[];
+  trace: AgentToolTraceItem[];
+  generated_at: string;
+}
+
+export interface ConversationMessageItem {
+  id: string;
+  conversation_id: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  intent: string | null;
+  grounded: boolean;
+  confidence: string | null;
+  needs_clarification: boolean;
+  clarification_questions: string[];
+  used_tools: string[];
+  sources: string[];
+  citations: DocumentCitationItem[];
+  warnings: string[];
+  trace: AgentToolTraceItem[];
+  created_at: string;
+}
+
+export interface ConversationItem {
+  id: string;
+  title: string;
+  is_archived: boolean;
+  last_message_at: string | null;
+  context_summary: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+  messages: ConversationMessageItem[];
+}
+
+export interface ConversationListResponse {
+  items: ConversationItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface ConversationChatRequest {
+  question: string;
+  conversation_id?: string | null;
+  title?: string | null;
+  max_steps?: number;
+  include_trace?: boolean;
+}
+
+export interface ConversationTurnResponse {
+  conversation_id: string;
+  conversation_title: string;
+  history_turns_used: number;
+  user_message: ConversationMessageItem;
+  assistant_message: ConversationMessageItem;
+  agent_response: AgentAnswerResponse;
+}
+
+export interface ToolDefinitionSummary {
+  name: string;
+  description: string;
+  data_source: "sql_ledger" | "document_rag";
+  read_only: boolean;
+  parameters_schema: Record<string, unknown>;
+}
+
+export interface ToolCatalogResponse {
+  total: number;
+  tools: ToolDefinitionSummary[];
+}
+
+export interface ToolInvocationResult {
+  tool_name: string;
+  data_source: "sql_ledger" | "document_rag";
+  read_only: boolean;
+  executed_at: string;
+  source_summary: string;
+  warnings: string[];
+  data: Record<string, unknown>;
+}
+
+export interface McpManifestResponse {
+  name?: string;
+  tools?: Array<{ name: string; description?: string | null }>;
+  resources?: Array<{ uri: string; name?: string | null }>;
+  prompts?: Array<{ name: string; description?: string | null }>;
+  [key: string]: unknown;
+}
+
+export interface AgentEvalCaseItem {
+  case_id: string;
+  question: string;
+  expected_intent: AgentIntent;
+  expected_tools: string[];
+  expected_key_phrases: string[];
+  expect_grounded: boolean;
+  expect_clarification: boolean;
+  max_steps: number;
+}
+
+export interface AgentEvalCaseResultItem {
+  case_id: string;
+  question: string;
+  passed: boolean;
+  tool_selection_precision: number;
+  tool_selection_recall: number;
+  intent_match: boolean;
+  grounding_match: boolean;
+  clarification_match: boolean;
+  phrase_coverage: number;
+  latency_ms: number;
+  actual_intent: string;
+  actual_tools: string[];
+  failure_reasons: string[];
+}
+
+export interface AgentEvalReportResponse {
+  total_cases: number;
+  passed_cases: number;
+  pass_rate: number;
+  mean_tool_precision: number;
+  mean_tool_recall: number;
+  mean_phrase_coverage: number;
+  mean_latency_ms: number;
+  case_results: AgentEvalCaseResultItem[];
+}
+
+
+export interface DiscoveredAccountHint {
+  account_hint: string;
+  suggested_account_type: AccountType;
+  suggested_name: string;
+  suggested_institution: string | null;
+  suggested_currency: string;
+  record_count: number;
+  sample_subjects: string[];
+  latest_received_at: string | null;
+  latest_available_balance: string | null;
+  already_linked: boolean;
+  matched_account_id: string | null;
+  matched_account_name: string | null;
+}
+
+export interface DiscoveredAccountHintsResponse {
+  items: DiscoveredAccountHint[];
+  total: number;
+  unlinked_count: number;
+}

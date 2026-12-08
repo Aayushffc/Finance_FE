@@ -1,6 +1,9 @@
 import type {
   AccountBalanceSummary,
   AccountType,
+  AgentAnswerResponse,
+  AgentEvalCaseItem,
+  AgentEvalReportResponse,
   AIObservabilityMetrics,
   ApiErrorBody,
   AttachmentInspectionResponse,
@@ -9,6 +12,10 @@ import type {
   CategoryTaxonomyResponse,
   ConnectionListResponse,
   ConnectionProvider,
+  ConversationChatRequest,
+  ConversationItem,
+  ConversationListResponse,
+  ConversationTurnResponse,
   CreditCardCreateRequest,
   CreditCardCycleSummaryResponse,
   CreditCardItem,
@@ -17,13 +24,22 @@ import type {
   DashboardOverviewResponse,
   DbHealthResponse,
   DisconnectResponse,
+  DocumentIndexingStatus,
+  DocumentQueryRequest,
+  DocumentQueryResponse,
+  DocumentSearchResponse,
   DuplicateScanResponse,
   EmailSyncStateResponse,
+  EmbedDocumentResponse,
   FinancialAccountCreateRequest,
   FinancialAccountItem,
   FinancialAccountListResponse,
   FinancialAccountUpdateRequest,
   FinancialConnection,
+  FinancialDocumentIngestResponse,
+  FinancialDocumentItem,
+  FinancialDocumentListResponse,
+  FinancialDocumentType,
   GmailConnectResponse,
   GmailProfileVerifyResponse,
   GmailSyncRequest,
@@ -32,6 +48,7 @@ import type {
   IngestionJobListResponse,
   MatchReviewQueueResponse,
   MatchStatus,
+  McpManifestResponse,
   MerchantAliasItem,
   MerchantCreateRequest,
   MerchantItem,
@@ -39,7 +56,9 @@ import type {
   MerchantResolutionResponse,
   MerchantUpdateRequest,
   NormalizedTransactionResult,
+  PdfDocumentIngestRequest,
   PendingToSettledScanResponse,
+  RagSearchMode,
   RawRecordListResponse,
   RecordStageRunResponse,
   RecurrenceFrequency,
@@ -53,12 +72,15 @@ import type {
   ScheduledSpendUpdateRequest,
   StatementCreateResponse,
   StatementLineInput,
+  StatementListResponse,
   StatementProcessingStatus,
   StatementReconcileLinesResponse,
   StatementReconciliationResponse,
-  StatementListResponse,
   StatementType,
   StatementUploadRequest,
+  TextDocumentIngestRequest,
+  ToolCatalogResponse,
+  ToolInvocationResult,
   TransactionBatchCategorizeResponse,
   TransactionCategorizationResult,
   TransactionCategorizeApplyResponse,
@@ -873,4 +895,174 @@ export function getRecurringForecast(horizonDays = 30): Promise<RecurringForecas
   return requestJson<RecurringForecastResponse>(
     `/recurring/forecast?horizon_days=${horizonDays}`,
   );
+}
+
+// =============================================================================
+// Batch 6: Financial Documents & Hybrid RAG
+// =============================================================================
+
+export function listDocuments(filters?: {
+  document_type?: FinancialDocumentType;
+  indexing_status?: DocumentIndexingStatus;
+  account_id?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<FinancialDocumentListResponse> {
+  return requestJson<FinancialDocumentListResponse>(`/documents${buildQuery(filters ?? {})}`);
+}
+
+export function getDocument(documentId: string): Promise<FinancialDocumentItem> {
+  return requestJson<FinancialDocumentItem>(`/documents/${encodeURIComponent(documentId)}`);
+}
+
+export function ingestTextDocument(
+  payload: TextDocumentIngestRequest,
+): Promise<FinancialDocumentIngestResponse> {
+  return requestJson<FinancialDocumentIngestResponse>("/documents/ingest-text", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function ingestPdfDocument(
+  payload: PdfDocumentIngestRequest,
+): Promise<FinancialDocumentIngestResponse> {
+  return requestJson<FinancialDocumentIngestResponse>("/documents/ingest-pdf", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function ingestRawRecordToDocument(
+  rawRecordId: string,
+  autoIndex = true,
+): Promise<FinancialDocumentIngestResponse> {
+  return requestJson<FinancialDocumentIngestResponse>(
+    `/documents/ingest-raw-record/${encodeURIComponent(rawRecordId)}?auto_index=${autoIndex}`,
+    { method: "POST" },
+  );
+}
+
+export function embedDocument(documentId: string, force = false): Promise<EmbedDocumentResponse> {
+  return requestJson<EmbedDocumentResponse>(
+    `/documents/${encodeURIComponent(documentId)}/embed`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ force }),
+    },
+  );
+}
+
+export function searchDocuments(payload: {
+  query: string;
+  mode?: RagSearchMode;
+  top_k?: number;
+  rerank?: boolean;
+  document_types?: FinancialDocumentType[] | null;
+}): Promise<DocumentSearchResponse> {
+  return requestJson<DocumentSearchResponse>("/documents/search", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      query: payload.query,
+      mode: payload.mode ?? "hybrid",
+      top_k: payload.top_k ?? 6,
+      rerank: payload.rerank ?? true,
+      document_types: payload.document_types ?? null,
+    }),
+  });
+}
+
+export function queryDocumentsRag(payload: DocumentQueryRequest): Promise<DocumentQueryResponse> {
+  return requestJson<DocumentQueryResponse>("/documents/query", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+// =============================================================================
+// Batch 7: LangGraph Assistant, Conversations, AI Tools, MCP & Evaluation
+// =============================================================================
+
+export function listConversations(options?: {
+  include_archived?: boolean;
+  limit?: number;
+}): Promise<ConversationListResponse> {
+  return requestJson<ConversationListResponse>(
+    `/assistant/conversations${buildQuery(options ?? {})}`,
+  );
+}
+
+export function createConversation(title?: string | null): Promise<ConversationItem> {
+  return requestJson<ConversationItem>("/assistant/conversations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title: title || null }),
+  });
+}
+
+export function getConversation(conversationId: string): Promise<ConversationItem> {
+  return requestJson<ConversationItem>(
+    `/assistant/conversations/${encodeURIComponent(conversationId)}`,
+  );
+}
+
+export function archiveConversation(conversationId: string): Promise<ConversationItem> {
+  return requestJson<ConversationItem>(
+    `/assistant/conversations/${encodeURIComponent(conversationId)}`,
+    { method: "DELETE" },
+  );
+}
+
+export function chatWithAssistant(
+  payload: ConversationChatRequest,
+): Promise<ConversationTurnResponse> {
+  return requestJson<ConversationTurnResponse>("/assistant/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function askAssistantOneShot(question: string): Promise<AgentAnswerResponse> {
+  return requestJson<AgentAnswerResponse>("/assistant/ask", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question, include_trace: true }),
+  });
+}
+
+export function listAiTools(): Promise<ToolCatalogResponse> {
+  return requestJson<ToolCatalogResponse>("/ai-tools");
+}
+
+export function invokeAiTool(
+  toolName: string,
+  args: Record<string, unknown> = {},
+): Promise<ToolInvocationResult> {
+  return requestJson<ToolInvocationResult>("/ai-tools/invoke", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ tool_name: toolName, arguments: args }),
+  });
+}
+
+export function getMcpManifest(): Promise<McpManifestResponse> {
+  return requestJson<McpManifestResponse>("/mcp/manifest");
+}
+
+export function listAgentBenchmarkCases(): Promise<AgentEvalCaseItem[]> {
+  return requestJson<AgentEvalCaseItem[]>("/evaluation/benchmark-cases");
+}
+
+export function runAgentEvaluationSuite(): Promise<AgentEvalReportResponse> {
+  return requestJson<AgentEvalReportResponse>("/evaluation/run-agent", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
 }
