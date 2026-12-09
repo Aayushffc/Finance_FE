@@ -362,16 +362,14 @@ function ConnectionsContent() {
         </Card>
 
         {/* Connect / Active Connection Grid */}
-        <div className="grid gap-6 lg:grid-cols-2">
-          {/* Left: Gmail Connection Management */}
+        <div className="grid items-start gap-6 lg:grid-cols-[360px_1fr]">
+          {/* Left: Compact Gmail Connection Management */}
           <Card>
-            <CardHeader>
-              <div className="flex items-center justify-between">
+            <CardHeader className="pb-3">
+              <div className="flex items-center justify-between gap-2">
                 <div>
-                  <CardTitle>Gmail OAuth Connection</CardTitle>
-                  <CardDescription>
-                    Read-only access (`gmail.readonly`), tokens encrypted with Fernet at rest.
-                  </CardDescription>
+                  <CardTitle className="text-base">Gmail OAuth</CardTitle>
+                  <CardDescription className="text-xs">Read-only · encrypted tokens</CardDescription>
                 </div>
                 {primaryConnection ? (
                   <Badge tone={jobStatusTone(primaryConnection.status)}>
@@ -382,65 +380,44 @@ function ConnectionsContent() {
                 )}
               </div>
             </CardHeader>
-            <CardContent className="space-y-4">
+            <CardContent className="space-y-3">
               {connectionsQuery.isLoading ? (
-                <LoadingSkeleton className="h-24 w-full" />
+                <LoadingSkeleton className="h-20 w-full" />
               ) : activeConnection ? (
-                <div className="space-y-4">
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs">
+                <div className="space-y-3">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs">
                     <div className="flex items-center gap-2 font-semibold text-slate-900">
-                      <Mail className="h-4 w-4 text-emerald-600" />
-                      {activeConnection.account_email}
+                      <Mail className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                      <span className="truncate">{activeConnection.account_email}</span>
                     </div>
-                    <dl className="mt-3 grid grid-cols-2 gap-2 text-slate-600">
-                      <div>
-                        <dt className="text-[11px] text-slate-400">Last Synced</dt>
-                        <dd className="font-medium text-slate-800">
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-slate-200/80 pt-2 text-[11px] text-slate-500">
+                      <span>
+                        Last sync:{" "}
+                        <strong className="text-slate-700">
                           {formatDateTime(
                             syncStateQuery.data?.last_synced_at ?? activeConnection.last_synced_at,
                           )}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-[11px] text-slate-400">History Cursor</dt>
-                        <dd className="font-mono text-slate-800">
-                          {syncStateQuery.data?.last_history_id ??
-                            activeConnection.sync_cursor ??
-                            "—"}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-[11px] text-slate-400">Refresh Token</dt>
-                        <dd className="font-medium text-slate-800">
-                          {activeConnection.has_refresh_token ? "Stored & encrypted" : "Missing"}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-[11px] text-slate-400">Scope</dt>
-                        <dd className="truncate font-mono text-slate-800">gmail.readonly</dd>
-                      </div>
-                      <div className="col-span-2 flex items-center justify-between border-t border-slate-200 pt-2">
-                        <dt className="text-[11px] text-slate-400">Initial Lookback</dt>
-                        <dd>
-                          {syncStateQuery.data?.initial_sync_completed_at ? (
-                            <Badge tone="emerald">Completed</Badge>
-                          ) : (
-                            <Badge tone="amber">Not run yet</Badge>
-                          )}
-                        </dd>
-                      </div>
-                    </dl>
+                        </strong>
+                      </span>
+                      <Badge
+                        tone={syncStateQuery.data?.initial_sync_completed_at ? "emerald" : "amber"}
+                      >
+                        {syncStateQuery.data?.initial_sync_completed_at
+                          ? "Backfilled"
+                          : "Initial pending"}
+                      </Badge>
+                    </div>
                   </div>
 
-                  <div className="flex flex-wrap gap-2.5">
+                  <div className="flex flex-wrap gap-2">
                     <Button
                       variant="outline"
                       size="sm"
                       loading={verifyMutation.isPending}
                       onClick={() => verifyMutation.mutate(activeConnection.id)}
                     >
-                      <ShieldCheck className="h-4 w-4 text-emerald-600" />
-                      Verify Connection
+                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+                      Verify
                     </Button>
                     <Button
                       variant="outline"
@@ -448,8 +425,8 @@ function ConnectionsContent() {
                       loading={connectMutation.isPending}
                       onClick={() => connectMutation.mutate()}
                     >
-                      <ExternalLink className="h-4 w-4" />
-                      Reconnect Gmail
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      Reconnect
                     </Button>
                     <Button
                       variant="danger"
@@ -457,7 +434,7 @@ function ConnectionsContent() {
                       loading={disconnectMutation.isPending}
                       onClick={() => disconnectMutation.mutate(activeConnection.id)}
                     >
-                      <Trash2 className="h-4 w-4" />
+                      <Trash2 className="h-3.5 w-3.5" />
                       Disconnect
                     </Button>
                   </div>

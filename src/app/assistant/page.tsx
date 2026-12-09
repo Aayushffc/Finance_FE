@@ -1,15 +1,13 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   Archive,
-  BookOpen,
   Bot,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
+  Coins,
   Cpu,
   MessageSquare,
   Play,
@@ -21,12 +19,12 @@ import {
   X,
 } from "lucide-react";
 
+import { AssistantMessageBubble } from "@/components/assistant/AssistantMessageBubble";
 import { AppShell } from "@/components/layout/AppShell";
 import { useAuth } from "@/components/providers/AppProviders";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { EmptyState, ErrorAlert, LoadingSkeleton } from "@/components/ui/state-views";
 import {
   ApiClientError,
@@ -41,12 +39,8 @@ import {
   listConversations,
   runAgentEvaluationSuite,
 } from "@/lib/api";
-import { formatDateTime, formatRelativeTime } from "@/lib/utils";
-import type {
-  AgentEvalReportResponse,
-  ConversationMessageItem,
-  ToolInvocationResult,
-} from "@/types/api";
+import { formatRelativeTime } from "@/lib/utils";
+import type { AgentEvalReportResponse, ToolInvocationResult } from "@/types/api";
 
 type AssistantView = "chat" | "observability";
 
@@ -56,156 +50,6 @@ const STARTER_PROMPTS = [
   "Check my credit card utilization and upcoming payment due dates",
   "Summarize my recurring bills, subscriptions, and 30-day cashflow forecast",
 ];
-
-function intentTone(intent: string | null): "emerald" | "indigo" | "amber" | "neutral" {
-  switch (intent) {
-    case "sql_ledger":
-      return "emerald";
-    case "document_rag":
-      return "indigo";
-    case "hybrid":
-      return "amber";
-    default:
-      return "neutral";
-  }
-}
-
-function AssistantMessageBubble({
-  msg,
-  onClarificationClick,
-}: {
-  msg: ConversationMessageItem;
-  onClarificationClick: (q: string) => void;
-}) {
-  const [showTrace, setShowTrace] = useState(false);
-
-  if (msg.role === "user") {
-    return (
-      <div className="flex justify-end">
-        <div className="max-w-2xl rounded-2xl rounded-tr-sm bg-emerald-600 px-4 py-3 text-sm text-white shadow-xs">
-          <p className="whitespace-pre-wrap">{msg.content}</p>
-          <p className="mt-1 text-right text-[10px] text-emerald-100">
-            {formatDateTime(msg.created_at)}
-          </p>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex justify-start">
-      <div className="w-full max-w-3xl space-y-3 rounded-2xl rounded-tl-sm border border-slate-200 bg-white p-4 text-sm text-slate-900 shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2 text-xs">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 font-semibold text-indigo-700">
-              <Bot className="h-3.5 w-3.5" />
-              FinSight AI
-            </span>
-            {msg.intent ? <Badge tone={intentTone(msg.intent)}>{msg.intent}</Badge> : null}
-            <Badge tone={msg.grounded ? "emerald" : "amber"}>
-              {msg.grounded ? "Grounded" : "Unverified"}
-            </Badge>
-            {msg.confidence ? <Badge tone="neutral">{msg.confidence} conf</Badge> : null}
-          </div>
-          <span className="text-[11px] text-slate-400">{formatDateTime(msg.created_at)}</span>
-        </div>
-
-        <div className="whitespace-pre-wrap text-sm leading-relaxed text-slate-800">
-          {msg.content}
-        </div>
-
-        {msg.needs_clarification && msg.clarification_questions.length > 0 ? (
-          <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs">
-            <p className="font-semibold text-amber-900">Quick clarification options:</p>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {msg.clarification_questions.map((cq) => (
-                <button
-                  key={cq}
-                  onClick={() => onClarificationClick(cq)}
-                  className="cursor-pointer rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-left text-amber-900 transition hover:bg-amber-100"
-                >
-                  {cq}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : null}
-
-        {msg.warnings.length > 0 ? (
-          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-            {msg.warnings.join(" · ")}
-          </div>
-        ) : null}
-
-        {msg.citations.length > 0 ? (
-          <div className="space-y-1.5 rounded-xl border border-indigo-100 bg-indigo-50/50 p-3 text-xs">
-            <p className="flex items-center gap-1 font-semibold text-indigo-900">
-              <BookOpen className="h-3.5 w-3.5" />
-              Document Citations ({msg.citations.length})
-            </p>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {msg.citations.map((c) => (
-                <div
-                  key={`${c.citation_label}-${c.chunk_id}`}
-                  className="rounded-lg border border-indigo-200/70 bg-white p-2.5"
-                >
-                  <p className="font-semibold text-indigo-700">
-                    [{c.citation_label}] {c.document_title}
-                  </p>
-                  <p className="text-[11px] text-slate-500">
-                    {c.section_type}
-                    {c.page_number ? ` · p.${c.page_number}` : ""}
-                  </p>
-                  <p className="mt-1 line-clamp-2 text-slate-600">{c.excerpt}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        ) : null}
-
-        {(msg.used_tools.length > 0 || msg.trace.length > 0) ? (
-          <div className="border-t border-slate-100 pt-2 text-xs">
-            <button
-              onClick={() => setShowTrace((prev) => !prev)}
-              className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-slate-500 hover:text-slate-800"
-            >
-              <Wrench className="h-3.5 w-3.5" />
-              Tools used: {msg.used_tools.join(", ") || "none"} ({msg.trace.length} step
-              {msg.trace.length === 1 ? "" : "s"})
-              {showTrace ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-            </button>
-
-            {showTrace ? (
-              <div className="mt-2 space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
-                {msg.trace.map((tr) => (
-                  <div
-                    key={`${tr.step}-${tr.tool_name}`}
-                    className="rounded-lg border border-slate-200 bg-white p-2.5"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-mono font-semibold text-slate-900">
-                        Step {tr.step}: {tr.tool_name}
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <Badge tone={tr.data_source === "sql_ledger" ? "emerald" : "indigo"}>
-                          {tr.data_source}
-                        </Badge>
-                        <Badge tone={tr.success ? "emerald" : "rose"}>
-                          {tr.success ? "ok" : "error"}
-                        </Badge>
-                      </div>
-                    </div>
-                    <p className="mt-1 text-slate-600">{tr.source_summary}</p>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-    </div>
-  );
-}
 
 export default function AssistantPage() {
   const queryClient = useQueryClient();
@@ -217,6 +61,7 @@ export default function AssistantPage() {
   const [includeArchived, setIncludeArchived] = useState(false);
   const [question, setQuestion] = useState("");
   const [lastTurnTurnsUsed, setLastTurnTurnsUsed] = useState<number | null>(null);
+  const threadEndRef = useRef<HTMLDivElement | null>(null);
 
   // Observability / Eval / Tools state
   const [toolResult, setToolResult] = useState<ToolInvocationResult | null>(null);
@@ -338,6 +183,24 @@ export default function AssistantPage() {
   const conversations = conversationsQuery.data?.items ?? [];
   const activeMessages = activeConvQuery.data?.messages ?? [];
 
+  const threadTokens = useMemo(() => {
+    let input = 0;
+    let output = 0;
+    let total = 0;
+    for (const m of activeMessages) {
+      input += m.input_tokens ?? 0;
+      output += m.output_tokens ?? 0;
+      total += m.total_tokens ?? (m.input_tokens ?? 0) + (m.output_tokens ?? 0);
+    }
+    return { input, output, total };
+  }, [activeMessages]);
+
+  useEffect(() => {
+    if (view === "chat" && activeMessages.length > 0) {
+      threadEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [view, activeMessages.length, chatMutation.isPending]);
+
   function submitQuestion(textToSend?: string) {
     const trimmed = (textToSend ?? question).trim();
     if (!trimmed || chatMutation.isPending) return;
@@ -347,6 +210,13 @@ export default function AssistantPage() {
   function handleFormSubmit(e: FormEvent) {
     e.preventDefault();
     submitQuestion();
+  }
+
+  function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      submitQuestion();
+    }
   }
 
   return (
@@ -369,7 +239,7 @@ export default function AssistantPage() {
             onClick={() => setView("observability")}
           >
             <Activity className="h-4 w-4" />
-            Tools, MCP &amp; Eval
+            Tools, Tokens &amp; Eval
           </Button>
         </div>
       }
@@ -392,12 +262,12 @@ export default function AssistantPage() {
         ) : null}
 
         {view === "chat" ? (
-          <div className="grid gap-6 lg:grid-cols-12">
+          <div className="grid gap-5 lg:grid-cols-12">
             {/* Left Sidebar: Conversations */}
-            <Card className="lg:col-span-4 xl:col-span-3">
-              <CardHeader>
+            <Card className="flex flex-col lg:col-span-4 xl:col-span-3">
+              <CardHeader className="pb-3">
                 <div className="flex items-center justify-between gap-2">
-                  <CardTitle>Conversations</CardTitle>
+                  <CardTitle className="text-base">Conversations</CardTitle>
                   <Button
                     size="sm"
                     variant="outline"
@@ -425,7 +295,7 @@ export default function AssistantPage() {
                     Ask a question to start your first persistent financial conversation.
                   </p>
                 ) : (
-                  <div className="max-h-[32rem] space-y-1.5 overflow-y-auto pr-1">
+                  <div className="max-h-[34rem] space-y-1.5 overflow-y-auto pr-1">
                     {conversations.map((conv) => {
                       const active = selectedConvId === conv.id;
                       return (
@@ -469,28 +339,38 @@ export default function AssistantPage() {
             </Card>
 
             {/* Right Main Chat Area */}
-            <Card className="flex min-h-[38rem] flex-col justify-between lg:col-span-8 xl:col-span-9">
-              <CardHeader className="border-b border-slate-100">
+            <Card className="flex h-[calc(100vh-14rem)] min-h-[36rem] max-h-[50rem] flex-col justify-between lg:col-span-8 xl:col-span-9">
+              <CardHeader className="shrink-0 border-b border-slate-100 py-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <CardTitle className="flex items-center gap-2">
+                    <CardTitle className="flex items-center gap-2 text-base">
                       <Sparkles className="h-4 w-4 text-emerald-600" />
                       {activeConvQuery.data?.title ?? "New FinSight Session"}
                     </CardTitle>
-                    <CardDescription>
-                      Answers are computed via read-only SQL tools &amp; hybrid pgvector RAG — never
-                      hallucinated numbers.
+                    <CardDescription className="text-xs">
+                      Computed via read-only SQL tools &amp; hybrid pgvector RAG with GFM tables and
+                      token accounting.
                     </CardDescription>
                   </div>
-                  {lastTurnTurnsUsed !== null ? (
-                    <Badge tone="indigo">Memory: {lastTurnTurnsUsed} prior turns</Badge>
-                  ) : null}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {threadTokens.total > 0 ? (
+                      <Badge tone="neutral">
+                        <Coins className="mr-1 h-3 w-3 text-indigo-600" />
+                        Thread: {threadTokens.input.toLocaleString()} in ·{" "}
+                        {threadTokens.output.toLocaleString()} out (
+                        {threadTokens.total.toLocaleString()})
+                      </Badge>
+                    ) : null}
+                    {lastTurnTurnsUsed !== null ? (
+                      <Badge tone="indigo">Memory: {lastTurnTurnsUsed} prior turns</Badge>
+                    ) : null}
+                  </div>
                 </div>
               </CardHeader>
 
-              <CardContent className="flex flex-1 flex-col justify-between gap-4 pt-4">
+              <CardContent className="flex min-h-0 flex-1 flex-col justify-between gap-3 pt-4">
                 {/* Message Thread */}
-                <div className="flex-1 space-y-4 overflow-y-auto pr-1">
+                <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
                   {!selectedConvId || (activeMessages.length === 0 && !activeConvQuery.isLoading) ? (
                     <div className="space-y-4 py-6">
                       <EmptyState
@@ -527,23 +407,26 @@ export default function AssistantPage() {
                       Running LangGraph SQL &amp; RAG tools...
                     </div>
                   ) : null}
+                  <div ref={threadEndRef} />
                 </div>
 
                 {/* Composer */}
                 <form
                   onSubmit={handleFormSubmit}
-                  className="flex flex-col gap-2 border-t border-slate-200 pt-3 sm:flex-row"
+                  className="flex shrink-0 items-end gap-2 border-t border-slate-200 pt-3"
                 >
-                  <Input
-                    className="h-10 flex-1"
-                    placeholder="Ask a financial question (e.g. 'How much did I spend on Food & Dining last month?')"
+                  <textarea
+                    rows={1}
+                    placeholder="Ask a financial question (Enter to send, Shift+Enter for new line)..."
                     value={question}
                     onChange={(e) => setQuestion(e.target.value)}
+                    onKeyDown={handleKeyDown}
                     disabled={chatMutation.isPending}
+                    className="min-h-[42px] max-h-32 flex-1 resize-y rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 disabled:bg-slate-50"
                   />
                   <Button
                     type="submit"
-                    className="h-10 px-5"
+                    className="h-[42px] shrink-0 px-5"
                     loading={chatMutation.isPending}
                     disabled={!question.trim()}
                   >
@@ -555,12 +438,13 @@ export default function AssistantPage() {
             </Card>
           </div>
         ) : (
-          /* Tools, MCP & AI Observability View */
+          /* Tools, Token Telemetry, MCP & AI Observability View */
           <div className="space-y-6">
             {/* Metrics Cards */}
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
               {metricsQuery.isLoading ? (
                 <>
+                  <LoadingSkeleton className="h-24" />
                   <LoadingSkeleton className="h-24" />
                   <LoadingSkeleton className="h-24" />
                   <LoadingSkeleton className="h-24" />
@@ -571,7 +455,7 @@ export default function AssistantPage() {
                   <Card>
                     <CardContent className="pt-5">
                       <p className="text-xs text-slate-500">Agent Runs</p>
-                      <p className="mt-1 text-xl font-bold text-slate-900">
+                      <p className="mt-1 text-xl font-bold tabular-nums text-slate-900">
                         {metricsQuery.data.total_agent_runs}
                       </p>
                       <p className="text-[11px] text-slate-400">
@@ -581,8 +465,23 @@ export default function AssistantPage() {
                   </Card>
                   <Card>
                     <CardContent className="pt-5">
+                      <div className="flex items-center justify-between">
+                        <p className="text-xs text-slate-500">Token Usage</p>
+                        <Coins className="h-4 w-4 text-indigo-600" />
+                      </div>
+                      <p className="mt-1 text-xl font-bold tabular-nums text-indigo-600">
+                        {(metricsQuery.data.total_tokens ?? 0).toLocaleString()}
+                      </p>
+                      <p className="text-[11px] tabular-nums text-slate-500">
+                        {(metricsQuery.data.total_input_tokens ?? 0).toLocaleString()} in ·{" "}
+                        {(metricsQuery.data.total_output_tokens ?? 0).toLocaleString()} out
+                      </p>
+                    </CardContent>
+                  </Card>
+                  <Card>
+                    <CardContent className="pt-5">
                       <p className="text-xs text-slate-500">Mean Latency</p>
-                      <p className="mt-1 text-xl font-bold text-indigo-600">
+                      <p className="mt-1 text-xl font-bold tabular-nums text-slate-900">
                         {Math.round(metricsQuery.data.mean_latency_ms)} ms
                       </p>
                       <p className="text-[11px] text-slate-400">
@@ -592,23 +491,22 @@ export default function AssistantPage() {
                   </Card>
                   <Card>
                     <CardContent className="pt-5">
-                      <p className="text-xs text-slate-500">Safety Guards Triggered</p>
-                      <p className="mt-1 text-xl font-bold text-emerald-600">
+                      <p className="text-xs text-slate-500">Safety Guards</p>
+                      <p className="mt-1 text-xl font-bold tabular-nums text-emerald-600">
                         {metricsQuery.data.prompt_injections_blocked}
                       </p>
-                      <p className="text-[11px] text-slate-400">
-                        Prompt injections blocked
-                      </p>
+                      <p className="text-[11px] text-slate-400">Prompt injections blocked</p>
                     </CardContent>
                   </Card>
                   <Card>
                     <CardContent className="pt-5">
                       <div className="flex items-center justify-between">
-                        <p className="text-xs text-slate-500">Errors &amp; Rate Limits</p>
+                        <p className="text-xs text-slate-500">Errors &amp; Limits</p>
                         <ShieldAlert className="h-4 w-4 text-amber-600" />
                       </div>
-                      <p className="mt-1 text-xl font-bold text-slate-900">
-                        {metricsQuery.data.timeouts_or_errors + metricsQuery.data.rate_limits_triggered}
+                      <p className="mt-1 text-xl font-bold tabular-nums text-slate-900">
+                        {metricsQuery.data.timeouts_or_errors +
+                          metricsQuery.data.rate_limits_triggered}
                       </p>
                       <p className="text-[11px] text-slate-400">
                         {metricsQuery.data.tool_failures} tool failures
@@ -652,9 +550,12 @@ export default function AssistantPage() {
                             </div>
                             <p className="mt-1 text-slate-600">{t.description}</p>
                           </div>
-                          {["get_account_balances", "get_credit_cards_summary", "get_spending_summary", "get_upcoming_recurring"].includes(
-                            t.name,
-                          ) ? (
+                          {[
+                            "get_account_balances",
+                            "get_credit_cards_summary",
+                            "get_spending_summary",
+                            "get_upcoming_recurring",
+                          ].includes(t.name) ? (
                             <Button
                               size="sm"
                               variant="outline"

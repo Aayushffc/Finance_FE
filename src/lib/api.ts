@@ -30,6 +30,8 @@ import type {
   DocumentQueryResponse,
   DocumentSearchResponse,
   DuplicateScanResponse,
+  EmailAttachmentDocumentListResponse,
+  EmailAttachmentIngestRequest,
   EmailSyncStateResponse,
   EmbedDocumentResponse,
   FinancialAccountCreateRequest,
@@ -1135,4 +1137,28 @@ export function promoteDocumentsBatch(
       auto_index: options?.auto_index ?? true,
     }),
   });
+}
+
+export function listEmailAttachments(filters?: {
+  processing_status?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<EmailAttachmentDocumentListResponse> {
+  return requestJson<EmailAttachmentDocumentListResponse>(
+    `/documents/email-attachments${buildQuery(filters ?? {})}`,
+  );
+}
+
+export function ingestEmailAttachment(
+  attachmentId: string,
+  payload: EmailAttachmentIngestRequest = {},
+): Promise<FinancialDocumentIngestResponse> {
+  return requestJson<FinancialDocumentIngestResponse>(
+    `/documents/email-attachments/${encodeURIComponent(attachmentId)}/ingest`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
 }

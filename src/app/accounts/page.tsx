@@ -251,6 +251,7 @@ export default function AccountsPage() {
         ) : null}
 
         <DiscoveredHintsBanner
+          userId={user?.id}
           hints={unlinkedHints}
           onAddBank={(hint) => openNewAccount(hint)}
           onAddCard={(hint) => openNewCard(hint)}

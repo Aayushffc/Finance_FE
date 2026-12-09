@@ -1,7 +1,6 @@
 "use client";
 
-import { useState } from "react";
-import Link from "next/link";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowDownLeft,
@@ -10,11 +9,11 @@ import {
   ChevronRight,
   Layers,
   Plus,
+  RotateCcw,
+  Search,
   Sparkles,
   Store,
   Tags,
-  Trash2,
-  Wand2,
   X,
 } from "lucide-react";
 
@@ -22,29 +21,23 @@ import { AppShell } from "@/components/layout/AppShell";
 import { useAuth } from "@/components/providers/AppProviders";
 import { CategoriesTab } from "@/components/transactions/CategoriesTab";
 import { MerchantsTab } from "@/components/transactions/MerchantsTab";
+import { TransactionCreateDrawer } from "@/components/transactions/TransactionCreateDrawer";
+import { TransactionInspectorDrawer } from "@/components/transactions/TransactionInspectorDrawer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input, Label, Select } from "@/components/ui/input";
+import { Dropdown, type DropdownOption } from "@/components/ui/dropdown";
+import { Input } from "@/components/ui/input";
 import { EmptyState, ErrorAlert, LoadingSkeleton } from "@/components/ui/state-views";
 import {
   ApiClientError,
   batchCategorizeTransactions,
-  categorizeTransaction,
-  createTransaction,
-  deleteTransaction,
   listAccounts,
   listCategoryTaxonomy,
   listTransactions,
-  normalizeExistingTransaction,
-  normalizePreview,
-  overrideTransactionCategory,
-  resolveTransactionMerchant,
 } from "@/lib/api";
 import { formatCurrency, formatDateTime } from "@/lib/utils";
 import type {
-  NormalizedTransactionResult,
-  PaymentMethod,
   TransactionDetailResponse,
   TransactionDirection,
   TransactionKind,
@@ -66,11 +59,27 @@ function statusTone(status: string): "emerald" | "amber" | "indigo" | "neutral" 
   }
 }
 
-function defaultLocalDatetimeValue(): string {
-  const now = new Date();
-  now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
-  return now.toISOString().slice(0, 16);
-}
+const KIND_FILTER_OPTIONS: DropdownOption<TransactionKind | "">[] = [
+  { value: "", label: "All Kinds" },
+  { value: "expense", label: "Expense" },
+  { value: "income", label: "Income" },
+  { value: "refund", label: "Refund" },
+  { value: "transfer", label: "Transfer" },
+  { value: "card_payment", label: "Card Payment" },
+];
+
+const DIRECTION_FILTER_OPTIONS: DropdownOption<TransactionDirection | "">[] = [
+  { value: "", label: "All Flows" },
+  { value: "debit", label: "Money Out (Debit)" },
+  { value: "credit", label: "Money In (Credit)" },
+];
+
+const STATUS_FILTER_OPTIONS: DropdownOption<TransactionStatus | "">[] = [
+  { value: "", label: "All Status" },
+  { value: "posted", label: "Posted" },
+  { value: "pending", label: "Pending" },
+  { value: "reconciled", label: "Reconciled" },
+];
 
 export default function TransactionsPage() {
   const queryClient = useQueryClient();
@@ -79,6 +88,7 @@ export default function TransactionsPage() {
   const [banner, setBanner] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
 
   // Filters & Pagination
+  const [searchQuery, setSearchQuery] = useState("");
   const [accountFilter, setAccountFilter] = useState("");
   const [kindFilter, setKindFilter] = useState<TransactionKind | "">("");
   const [directionFilter, setDirectionFilter] = useState<TransactionDirection | "">("");
@@ -87,26 +97,9 @@ export default function TransactionsPage() {
   const [offset, setOffset] = useState(0);
   const limit = 25;
 
-  // Create Form State
-  const [showCreate, setShowCreate] = useState(false);
-  const [newAccountId, setNewAccountId] = useState("");
-  const [newDirection, setNewDirection] = useState<TransactionDirection>("debit");
-  const [newKind, setNewKind] = useState<TransactionKind>("expense");
-  const [newAmount, setNewAmount] = useState("");
-  const [newCurrency, setNewCurrency] = useState("INR");
-  const [newOccurredAt, setNewOccurredAt] = useState(defaultLocalDatetimeValue);
-  const [newMerchant, setNewMerchant] = useState("");
-  const [newDescription, setNewDescription] = useState("");
-  const [newPaymentMethod, setNewPaymentMethod] = useState<PaymentMethod>("upi");
-  const [newCategory, setNewCategory] = useState("");
-  const [newStatus, setNewStatus] = useState<TransactionStatus>("posted");
-  const [normPreview, setNormPreview] = useState<NormalizedTransactionResult | null>(null);
-
-  // Inspector State
+  // Drawers
+  const [createDrawerOpen, setCreateDrawerOpen] = useState(false);
   const [selectedTx, setSelectedTx] = useState<TransactionDetailResponse | null>(null);
-  const [overrideCategory, setOverrideCategory] = useState("");
-  const [overrideSubcategory, setOverrideSubcategory] = useState("");
-  const [learnMerchant, setLearnMerchant] = useState(true);
 
   const accountsQuery = useQuery({
     queryKey: ["accounts-list", user?.id],
@@ -141,11 +134,14 @@ export default function TransactionsPage() {
       }),
   });
 
-  const refreshLedger = () => {
+  const refreshLedger = (invalidateMerchants = false) => {
     void queryClient.invalidateQueries({ queryKey: ["transactions"] });
     void queryClient.invalidateQueries({ queryKey: ["dashboard-overview"] });
     void queryClient.invalidateQueries({ queryKey: ["accounts-summary"] });
     void queryClient.invalidateQueries({ queryKey: ["accounts-list"] });
+    if (invalidateMerchants) {
+      void queryClient.invalidateQueries({ queryKey: ["merchants"] });
+    }
   };
 
   const batchCategorizeMutation = useMutation({
@@ -165,165 +161,68 @@ export default function TransactionsPage() {
     },
   });
 
-  const previewNormMutation = useMutation({
-    mutationFn: () =>
-      normalizePreview({
-        description: newDescription || null,
-        merchant_name: newMerchant || null,
-        amount: newAmount || null,
-        currency: newCurrency || "INR",
-        direction: newDirection,
-        kind: newKind,
-        payment_method: newPaymentMethod,
-      }),
-    onSuccess: (res) => {
-      setNormPreview(res);
-    },
-    onError: (err) => {
-      setBanner({
-        tone: "err",
-        text: err instanceof ApiClientError ? err.message : "Normalization preview failed.",
-      });
-    },
-  });
-
-  const createMutation = useMutation({
-    mutationFn: () =>
-      createTransaction({
-        account_id: newAccountId || accounts[0]?.id || "",
-        direction: newDirection,
-        kind: newKind,
-        amount: Number(newAmount),
-        currency: newCurrency.trim().toUpperCase() || "INR",
-        occurred_at: new Date(newOccurredAt).toISOString(),
-        merchant_name: newMerchant.trim() || null,
-        description: newDescription.trim(),
-        category: newCategory || null,
-        payment_method: newPaymentMethod,
-        status: newStatus,
-      }),
-    onSuccess: (res) => {
-      setShowCreate(false);
-      setNewAmount("");
-      setNewMerchant("");
-      setNewDescription("");
-      setNormPreview(null);
-      const dupMsg =
-        res.potential_duplicate_ids.length > 0
-          ? ` (${res.potential_duplicate_ids.length} potential duplicate hint(s) detected.)`
-          : "";
-      setBanner({
-        tone: "ok",
-        text: `${res.created ? "Created transaction" : "Replayed idempotent transaction"}${dupMsg}`,
-      });
-      setSelectedTx(res.transaction);
-      refreshLedger();
-    },
-    onError: (err) => {
-      setBanner({
-        tone: "err",
-        text: err instanceof ApiClientError ? err.message : "Failed to create transaction.",
-      });
-    },
-  });
-
-  const normalizeRowMutation = useMutation({
-    mutationFn: (txId: string) => normalizeExistingTransaction(txId),
-    onSuccess: (updated) => {
-      setSelectedTx(updated);
-      setBanner({ tone: "ok", text: "Transaction normalized cleanly with original text preserved." });
-      refreshLedger();
-    },
-    onError: (err) => {
-      setBanner({
-        tone: "err",
-        text: err instanceof ApiClientError ? err.message : "Normalization failed.",
-      });
-    },
-  });
-
-  const resolveMerchantRowMutation = useMutation({
-    mutationFn: (txId: string) => resolveTransactionMerchant(txId, true),
-    onSuccess: (updated) => {
-      setSelectedTx(updated);
-      setBanner({
-        tone: "ok",
-        text: `Resolved merchant -> ${updated.merchant_name ?? "updated"}.`,
-      });
-      refreshLedger();
-      void queryClient.invalidateQueries({ queryKey: ["merchants"] });
-    },
-    onError: (err) => {
-      setBanner({
-        tone: "err",
-        text: err instanceof ApiClientError ? err.message : "Merchant resolution failed.",
-      });
-    },
-  });
-
-  const categorizeRowMutation = useMutation({
-    mutationFn: (txId: string) => categorizeTransaction(txId, { overwrite: true }),
-    onSuccess: (res) => {
-      setSelectedTx(res.transaction);
-      setOverrideCategory(res.categorization.category);
-      setOverrideSubcategory(res.categorization.subcategory ?? "");
-      setBanner({
-        tone: "ok",
-        text: `Categorized as ${res.categorization.category} (${Math.round(Number(res.categorization.confidence) * 100)}% via ${res.categorization.provenance}).`,
-      });
-      refreshLedger();
-    },
-    onError: (err) => {
-      setBanner({
-        tone: "err",
-        text: err instanceof ApiClientError ? err.message : "Categorization failed.",
-      });
-    },
-  });
-
-  const overrideCategoryMutation = useMutation({
-    mutationFn: (txId: string) =>
-      overrideTransactionCategory(txId, {
-        category: overrideCategory,
-        subcategory: overrideSubcategory.trim() || null,
-        learn_for_merchant: learnMerchant,
-      }),
-    onSuccess: (res) => {
-      setSelectedTx(res.transaction);
-      setBanner({
-        tone: "ok",
-        text: `Updated category to ${res.categorization.category}${learnMerchant ? " and taught merchant mapping" : ""}.`,
-      });
-      refreshLedger();
-      void queryClient.invalidateQueries({ queryKey: ["merchants"] });
-    },
-    onError: (err) => {
-      setBanner({
-        tone: "err",
-        text: err instanceof ApiClientError ? err.message : "Category override failed.",
-      });
-    },
-  });
-
-  const deleteMutation = useMutation({
-    mutationFn: (txId: string) => deleteTransaction(txId),
-    onSuccess: () => {
-      setSelectedTx(null);
-      setBanner({ tone: "ok", text: "Transaction deleted from ledger." });
-      refreshLedger();
-    },
-    onError: (err) => {
-      setBanner({
-        tone: "err",
-        text: err instanceof ApiClientError ? err.message : "Delete failed.",
-      });
-    },
-  });
-
   const accounts = accountsQuery.data?.items ?? [];
   const categories = taxonomyQuery.data?.categories ?? [];
+  const categoryNames = useMemo(() => categories.map((c) => c.name), [categories]);
   const transactions = transactionsQuery.data?.items ?? [];
   const totalTx = transactionsQuery.data?.total ?? 0;
+
+  const filteredTransactions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return transactions;
+    return transactions.filter((tx) => {
+      const hay = `${tx.merchant_name ?? ""} ${tx.description ?? ""} ${tx.category ?? ""} ${tx.account?.name ?? ""}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [transactions, searchQuery]);
+
+  const pageStats = useMemo(() => {
+    let inflow = 0;
+    let outflow = 0;
+    let uncategorized = 0;
+    for (const tx of filteredTransactions) {
+      const amt = Number(tx.amount) || 0;
+      if (tx.direction === "credit") inflow += amt;
+      else outflow += amt;
+      if (!tx.category) uncategorized += 1;
+    }
+    return {
+      inflow,
+      outflow,
+      uncategorized,
+      currency: filteredTransactions[0]?.currency ?? user?.default_currency ?? "INR",
+    };
+  }, [filteredTransactions, user?.default_currency]);
+
+  const accountFilterOptions: DropdownOption<string>[] = useMemo(
+    () => [
+      { value: "", label: "All Accounts" },
+      ...accounts.map((a) => ({ value: a.id, label: a.name })),
+    ],
+    [accounts],
+  );
+
+  const categoryFilterOptions: DropdownOption<string>[] = useMemo(
+    () => [
+      { value: "", label: "All Categories" },
+      ...categoryNames.map((name) => ({ value: name, label: name })),
+    ],
+    [categoryNames],
+  );
+
+  const hasActiveFilters = Boolean(
+    searchQuery || accountFilter || kindFilter || directionFilter || categoryFilter || statusFilter,
+  );
+
+  const clearFilters = () => {
+    setSearchQuery("");
+    setAccountFilter("");
+    setKindFilter("");
+    setDirectionFilter("");
+    setCategoryFilter("");
+    setStatusFilter("");
+    setOffset(0);
+  };
 
   return (
     <AppShell
@@ -344,7 +243,7 @@ export default function TransactionsPage() {
             size="sm"
             onClick={() => {
               setActiveTab("ledger");
-              setShowCreate((prev) => !prev);
+              setCreateDrawerOpen(true);
             }}
           >
             <Plus className="h-4 w-4" />
@@ -400,316 +299,107 @@ export default function TransactionsPage() {
         {activeTab === "categories" ? <CategoriesTab /> : null}
 
         {activeTab === "ledger" ? (
-          <div className="space-y-6">
-            {/* Add Transaction Card */}
-            {showCreate ? (
-              <Card className="border-emerald-200">
-                <CardHeader>
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <CardTitle>Record Canonical Transaction</CardTitle>
-                      <CardDescription>
-                        Add an expense, income, or refund entry and preview normalization before
-                        saving.
-                      </CardDescription>
-                    </div>
-                    <Button variant="ghost" size="sm" onClick={() => setShowCreate(false)}>
-                      <X className="h-4 w-4" />
-                    </Button>
-                  </div>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  {accounts.length === 0 ? (
-                    <ErrorAlert
-                      title="No financial account found"
-                      message="Create at least one bank, cash, wallet, or credit card account first before recording manual transactions."
-                      action={
-                        <Link href="/accounts">
-                          <Button size="sm">Go to Accounts</Button>
-                        </Link>
-                      }
-                    />
-                  ) : (
-                    <>
-                      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                        <div className="space-y-1">
-                          <Label htmlFor="tx-account">Account</Label>
-                          <Select
-                            id="tx-account"
-                            value={newAccountId || accounts[0]?.id || ""}
-                            onChange={(e) => setNewAccountId(e.target.value)}
-                          >
-                            {accounts.map((a) => (
-                              <option key={a.id} value={a.id}>
-                                {a.name} ({a.currency})
-                              </option>
-                            ))}
-                          </Select>
-                        </div>
-                        <div className="space-y-1">
-                          <Label htmlFor="tx-dir">Direction &amp; Kind</Label>
-                          <div className="flex gap-1.5">
-                            <Select
-                              id="tx-dir"
-                              value={newDirection}
-                              onChange={(e) =>
-                                setNewDirection(e.target.value as TransactionDirection)
-                              }
-                            >
-                              <option value="debit">debit</option>
-                              <option value="credit">credit</option>
-                            </Select>
-                            <Select
-                              value={newKind}
-                              onChange={(e) => setNewKind(e.target.value as TransactionKind)}
-                            >
-                              <option value="expense">expense</option>
-                              <option value="income">income</option>
-                              <option value="refund">refund</option>
-                              <option value="transfer">transfer</option>
-                              <option value="card_payment">card_payment</option>
-                            </Select>
-                          </div>
-                        </div>
-                        <div className="space-y-1">
-                          <Label htmlFor="tx-amt">Amount &amp; Currency</Label>
-                          <div className="flex gap-1.5">
-                            <Input
-                              id="tx-amt"
-                              type="number"
-                              step="0.01"
-                              placeholder="450.00"
-                              value={newAmount}
-                              onChange={(e) => setNewAmount(e.target.value)}
-                            />
-                            <Input
-                              className="w-20"
-                              value={newCurrency}
-                              onChange={(e) => setNewCurrency(e.target.value)}
-                            />
-                          </div>
-                        </div>
-                        <div className="space-y-1">
-                          <Label htmlFor="tx-dt">Occurred At</Label>
-                          <Input
-                            id="tx-dt"
-                            type="datetime-local"
-                            value={newOccurredAt}
-                            onChange={(e) => setNewOccurredAt(e.target.value)}
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <Label htmlFor="tx-merch">Merchant / Payee</Label>
-                          <Input
-                            id="tx-merch"
-                            placeholder="UPI/DR/SWIGGY or Amazon"
-                            value={newMerchant}
-                            onChange={(e) => setNewMerchant(e.target.value)}
-                          />
-                        </div>
-                        <div className="space-y-1 lg:col-span-2">
-                          <Label htmlFor="tx-desc">Raw Description</Label>
-                          <Input
-                            id="tx-desc"
-                            placeholder="UPI-SWIGGY-ORDER-8342-HDFC"
-                            value={newDescription}
-                            onChange={(e) => setNewDescription(e.target.value)}
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <Label htmlFor="tx-method">Method &amp; Status</Label>
-                          <div className="flex gap-1.5">
-                            <Select
-                              id="tx-method"
-                              value={newPaymentMethod}
-                              onChange={(e) => setNewPaymentMethod(e.target.value as PaymentMethod)}
-                            >
-                              <option value="upi">upi</option>
-                              <option value="credit_card">credit_card</option>
-                              <option value="debit_card">debit_card</option>
-                              <option value="net_banking">net_banking</option>
-                              <option value="bank_transfer">bank_transfer</option>
-                              <option value="auto_debit">auto_debit</option>
-                              <option value="cash">cash</option>
-                            </Select>
-                            <Select
-                              value={newStatus}
-                              onChange={(e) => setNewStatus(e.target.value as TransactionStatus)}
-                            >
-                              <option value="posted">posted</option>
-                              <option value="pending">pending</option>
-                              <option value="reconciled">reconciled</option>
-                            </Select>
-                          </div>
-                        </div>
-                      </div>
+          <div className="space-y-5">
+            {/* Compact Page Summary Strip */}
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+                <p className="text-[11px] font-medium text-slate-500">Total Ledger Entries</p>
+                <p className="mt-0.5 text-lg font-bold tabular-nums text-slate-900">{totalTx}</p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+                <p className="text-[11px] font-medium text-slate-500">Page Debits (Outflow)</p>
+                <p className="mt-0.5 text-lg font-bold tabular-nums text-slate-900">
+                  {formatCurrency(pageStats.outflow, pageStats.currency)}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+                <p className="text-[11px] font-medium text-slate-500">Page Credits (Inflow)</p>
+                <p className="mt-0.5 text-lg font-bold tabular-nums text-emerald-600">
+                  +{formatCurrency(pageStats.inflow, pageStats.currency)}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+                <p className="text-[11px] font-medium text-slate-500">Uncategorized on Page</p>
+                <p className="mt-0.5 text-lg font-bold tabular-nums text-amber-600">
+                  {pageStats.uncategorized}
+                </p>
+              </div>
+            </div>
 
-                      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                        <div className="space-y-1">
-                          <Label htmlFor="tx-cat">Category (optional)</Label>
-                          <Select
-                            id="tx-cat"
-                            value={newCategory}
-                            onChange={(e) => setNewCategory(e.target.value)}
-                          >
-                            <option value="">Auto-categorize later</option>
-                            {categories.map((c) => (
-                              <option key={c.name} value={c.name}>
-                                {c.name}
-                              </option>
-                            ))}
-                          </Select>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          loading={previewNormMutation.isPending}
-                          disabled={!newDescription.trim() && !newMerchant.trim()}
-                          onClick={() => previewNormMutation.mutate()}
-                        >
-                          <Wand2 className="h-3.5 w-3.5 text-indigo-600" />
-                          Preview Normalization
-                        </Button>
-                        <Button
-                          size="sm"
-                          loading={createMutation.isPending}
-                          disabled={!newAmount || Number(newAmount) <= 0}
-                          onClick={() => createMutation.mutate()}
-                        >
-                          Save Transaction
-                        </Button>
-                      </div>
-
-                      {normPreview ? (
-                        <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3 text-xs">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <p className="font-semibold text-slate-900">
-                              Cleaned: {normPreview.normalized_description || "—"}
-                            </p>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => {
-                                if (normPreview.cleaned_merchant_name) {
-                                  setNewMerchant(normPreview.cleaned_merchant_name);
-                                }
-                                if (normPreview.normalized_description) {
-                                  setNewDescription(normPreview.normalized_description);
-                                }
-                                if (normPreview.payment_method) {
-                                  setNewPaymentMethod(normPreview.payment_method);
-                                }
-                              }}
-                            >
-                              Apply Cleaned Values
-                            </Button>
-                          </div>
-                          <p className="mt-1 text-slate-600">
-                            Merchant:{" "}
-                            <span className="font-medium">
-                              {normPreview.cleaned_merchant_name ?? "—"}
-                            </span>{" "}
-                            · Ref:{" "}
-                            <span className="font-mono">{normPreview.reference_number ?? "—"}</span>{" "}
-                            · Hint:{" "}
-                            <span className="font-mono">{normPreview.account_hint ?? "—"}</span>
-                          </p>
-                        </div>
-                      ) : null}
-                    </>
-                  )}
-                </CardContent>
-              </Card>
-            ) : null}
-
-            {/* Filters */}
             <Card>
-              <CardHeader>
+              <CardHeader className="space-y-3">
                 <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                   <div>
-                    <CardTitle>Canonical Ledger ({totalTx})</CardTitle>
+                    <CardTitle>Canonical Ledger</CardTitle>
                     <CardDescription>
-                      Click any transaction to inspect raw source provenance, normalize, or adjust
-                      merchant/category mappings.
+                      Click any row to open the Inspector drawer, adjust categories, or inspect email
+                      provenance.
                     </CardDescription>
                   </div>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:flex lg:flex-wrap">
-                    <Select
-                      className="w-36"
-                      value={accountFilter}
-                      onChange={(e) => {
-                        setAccountFilter(e.target.value);
-                        setOffset(0);
-                      }}
-                    >
-                      <option value="">All Accounts</option>
-                      {accounts.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.name}
-                        </option>
-                      ))}
-                    </Select>
-                    <Select
-                      className="w-32"
-                      value={kindFilter}
-                      onChange={(e) => {
-                        setKindFilter(e.target.value as TransactionKind | "");
-                        setOffset(0);
-                      }}
-                    >
-                      <option value="">All Kinds</option>
-                      <option value="expense">expense</option>
-                      <option value="income">income</option>
-                      <option value="refund">refund</option>
-                      <option value="transfer">transfer</option>
-                      <option value="card_payment">card_payment</option>
-                    </Select>
-                    <Select
-                      className="w-28"
-                      value={directionFilter}
-                      onChange={(e) => {
-                        setDirectionFilter(e.target.value as TransactionDirection | "");
-                        setOffset(0);
-                      }}
-                    >
-                      <option value="">All Flows</option>
-                      <option value="debit">debit</option>
-                      <option value="credit">credit</option>
-                    </Select>
-                    <Select
-                      className="w-36"
-                      value={categoryFilter}
-                      onChange={(e) => {
-                        setCategoryFilter(e.target.value);
-                        setOffset(0);
-                      }}
-                    >
-                      <option value="">All Categories</option>
-                      {categories.map((c) => (
-                        <option key={c.name} value={c.name}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </Select>
-                    <Select
-                      className="w-32"
-                      value={statusFilter}
-                      onChange={(e) => {
-                        setStatusFilter(e.target.value as TransactionStatus | "");
-                        setOffset(0);
-                      }}
-                    >
-                      <option value="">All Status</option>
-                      <option value="posted">posted</option>
-                      <option value="pending">pending</option>
-                      <option value="reconciled">reconciled</option>
-                    </Select>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative w-full sm:w-64">
+                      <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                      <Input
+                        className="pl-8"
+                        placeholder="Search merchant or description..."
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                      />
+                    </div>
+                    {hasActiveFilters ? (
+                      <Button size="sm" variant="ghost" onClick={clearFilters}>
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        Reset
+                      </Button>
+                    ) : null}
                   </div>
                 </div>
+
+                {/* Clean Custom Dropdown Filter Row */}
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+                  <Dropdown
+                    value={accountFilter}
+                    onChange={(v) => {
+                      setAccountFilter(v);
+                      setOffset(0);
+                    }}
+                    options={accountFilterOptions}
+                  />
+                  <Dropdown
+                    value={kindFilter}
+                    onChange={(v) => {
+                      setKindFilter(v);
+                      setOffset(0);
+                    }}
+                    options={KIND_FILTER_OPTIONS}
+                  />
+                  <Dropdown
+                    value={directionFilter}
+                    onChange={(v) => {
+                      setDirectionFilter(v);
+                      setOffset(0);
+                    }}
+                    options={DIRECTION_FILTER_OPTIONS}
+                  />
+                  <Dropdown
+                    value={categoryFilter}
+                    onChange={(v) => {
+                      setCategoryFilter(v);
+                      setOffset(0);
+                    }}
+                    options={categoryFilterOptions}
+                  />
+                  <Dropdown
+                    value={statusFilter}
+                    onChange={(v) => {
+                      setStatusFilter(v);
+                      setOffset(0);
+                    }}
+                    options={STATUS_FILTER_OPTIONS}
+                  />
+                </div>
               </CardHeader>
+
               <CardContent>
                 {transactionsQuery.isLoading ? (
                   <LoadingSkeleton className="h-56 w-full" />
@@ -721,21 +411,31 @@ export default function TransactionsPage() {
                         : "Failed to load transactions."
                     }
                   />
-                ) : transactions.length === 0 ? (
+                ) : filteredTransactions.length === 0 ? (
                   <EmptyState
                     title="No matching transactions"
-                    description="Sync Gmail financial alerts or record a manual transaction to populate your canonical ledger."
+                    description={
+                      hasActiveFilters
+                        ? "Try clearing filters or search keywords to view all posted transactions."
+                        : "Sync Gmail financial alerts or record a manual transaction to populate your canonical ledger."
+                    }
                     action={
-                      <Button size="sm" onClick={() => setShowCreate(true)}>
-                        Add Transaction
-                      </Button>
+                      hasActiveFilters ? (
+                        <Button size="sm" variant="outline" onClick={clearFilters}>
+                          Clear Filters
+                        </Button>
+                      ) : (
+                        <Button size="sm" onClick={() => setCreateDrawerOpen(true)}>
+                          Add Transaction
+                        </Button>
+                      )
                     }
                   />
                 ) : (
                   <>
                     <div className="overflow-x-auto">
                       <table className="w-full text-left text-xs">
-                        <thead className="border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase">
+                        <thead className="border-b border-slate-200 text-[11px] font-semibold uppercase text-slate-500">
                           <tr>
                             <th className="py-2.5 pr-4">Date</th>
                             <th className="py-2.5 pr-4">Merchant / Description</th>
@@ -747,21 +447,17 @@ export default function TransactionsPage() {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
-                          {transactions.map((tx) => {
+                          {filteredTransactions.map((tx) => {
                             const selected = selectedTx?.id === tx.id;
                             return (
                               <tr
                                 key={tx.id}
-                                onClick={() => {
-                                  setSelectedTx(tx);
-                                  setOverrideCategory(tx.category ?? categories[0]?.name ?? "");
-                                  setOverrideSubcategory(tx.subcategory ?? "");
-                                }}
+                                onClick={() => setSelectedTx(tx)}
                                 className={`cursor-pointer transition ${
                                   selected ? "bg-emerald-50/70" : "hover:bg-slate-50"
                                 }`}
                               >
-                                <td className="py-3 pr-4 whitespace-nowrap text-slate-500">
+                                <td className="whitespace-nowrap py-3 pr-4 text-slate-500">
                                   {formatDateTime(tx.occurred_at)}
                                 </td>
                                 <td className="max-w-xs py-3 pr-4">
@@ -774,7 +470,7 @@ export default function TransactionsPage() {
                                     </p>
                                   ) : null}
                                 </td>
-                                <td className="py-3 pr-4 whitespace-nowrap text-slate-600">
+                                <td className="whitespace-nowrap py-3 pr-4 text-slate-600">
                                   {tx.account?.name ?? "Account"}
                                 </td>
                                 <td className="py-3 pr-4">
@@ -787,12 +483,12 @@ export default function TransactionsPage() {
                                     <Badge tone="amber">Uncategorized</Badge>
                                   )}
                                 </td>
-                                <td className="py-3 pr-4 whitespace-nowrap text-slate-600">
+                                <td className="whitespace-nowrap py-3 pr-4 text-slate-600">
                                   <span className="font-mono">{tx.kind}</span> ·{" "}
                                   <span className="text-slate-400">{tx.payment_method}</span>
                                 </td>
                                 <td
-                                  className={`py-3 pr-4 text-right font-semibold whitespace-nowrap ${
+                                  className={`whitespace-nowrap py-3 pr-4 text-right font-semibold tabular-nums ${
                                     tx.direction === "credit"
                                       ? "text-emerald-600"
                                       : "text-slate-900"
@@ -848,155 +544,33 @@ export default function TransactionsPage() {
                 )}
               </CardContent>
             </Card>
-
-            {/* Selected Transaction Provenance & Intelligence Inspector */}
-            {selectedTx ? (
-              <Card className="border-indigo-200">
-                <CardHeader>
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <CardTitle>
-                        Inspector: {selectedTx.merchant_name || selectedTx.description}
-                      </CardTitle>
-                      <CardDescription>
-                        {formatCurrency(selectedTx.amount, selectedTx.currency)} (
-                        {selectedTx.direction}) · {formatDateTime(selectedTx.occurred_at)} · ID{" "}
-                        <span className="font-mono">{selectedTx.id}</span>
-                      </CardDescription>
-                    </div>
-                    <Button variant="ghost" size="sm" onClick={() => setSelectedTx(null)}>
-                      <X className="h-4 w-4" />
-                    </Button>
-                  </div>
-                </CardHeader>
-                <CardContent className="space-y-5 text-xs">
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      loading={normalizeRowMutation.isPending}
-                      onClick={() => normalizeRowMutation.mutate(selectedTx.id)}
-                    >
-                      <Wand2 className="h-3.5 w-3.5 text-indigo-600" />
-                      Normalize Text
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      loading={resolveMerchantRowMutation.isPending}
-                      onClick={() => resolveMerchantRowMutation.mutate(selectedTx.id)}
-                    >
-                      <Store className="h-3.5 w-3.5 text-emerald-600" />
-                      Resolve Merchant
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      loading={categorizeRowMutation.isPending}
-                      onClick={() => categorizeRowMutation.mutate(selectedTx.id)}
-                    >
-                      <Sparkles className="h-3.5 w-3.5 text-indigo-600" />
-                      Auto-Categorize
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      loading={deleteMutation.isPending}
-                      onClick={() => deleteMutation.mutate(selectedTx.id)}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      Delete
-                    </Button>
-                  </div>
-
-                  {/* Category Override */}
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                    <p className="font-semibold text-slate-900">Manual Category Override</p>
-                    <div className="mt-3 grid gap-3 sm:grid-cols-3">
-                      <Select
-                        value={overrideCategory}
-                        onChange={(e) => setOverrideCategory(e.target.value)}
-                      >
-                        {categories.map((c) => (
-                          <option key={c.name} value={c.name}>
-                            {c.name}
-                          </option>
-                        ))}
-                      </Select>
-                      <Input
-                        placeholder="Subcategory (optional)"
-                        value={overrideSubcategory}
-                        onChange={(e) => setOverrideSubcategory(e.target.value)}
-                      />
-                      <Button
-                        size="sm"
-                        loading={overrideCategoryMutation.isPending}
-                        disabled={!overrideCategory}
-                        onClick={() => overrideCategoryMutation.mutate(selectedTx.id)}
-                      >
-                        Apply Override
-                      </Button>
-                    </div>
-                    <label className="mt-2.5 flex cursor-pointer items-center gap-2 text-slate-600">
-                      <input
-                        type="checkbox"
-                        checked={learnMerchant}
-                        onChange={(e) => setLearnMerchant(e.target.checked)}
-                        className="rounded border-slate-300"
-                      />
-                      Teach linked canonical merchant this category for future transactions
-                    </label>
-                  </div>
-
-                  {selectedTx.notes ? (
-                    <div className="rounded-xl border border-slate-200 bg-white p-3">
-                      <p className="text-[11px] font-semibold uppercase text-slate-400">
-                        Ledger Notes / Raw History
-                      </p>
-                      <p className="mt-1 whitespace-pre-wrap text-slate-700">{selectedTx.notes}</p>
-                    </div>
-                  ) : null}
-
-                  {/* Provenance Sources */}
-                  <div>
-                    <p className="mb-2 text-[11px] font-semibold uppercase text-slate-500">
-                      Provenance Sources ({selectedTx.sources.length})
-                    </p>
-                    {selectedTx.sources.length === 0 ? (
-                      <p className="text-slate-400">No source provenance rows linked.</p>
-                    ) : (
-                      <div className="space-y-2">
-                        {selectedTx.sources.map((src) => (
-                          <div
-                            key={src.id}
-                            className="rounded-xl border border-slate-200 bg-slate-50/70 p-3"
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex items-center gap-2">
-                                <Badge tone={src.is_primary ? "emerald" : "neutral"}>
-                                  {src.source_type}
-                                </Badge>
-                                <span className="font-mono text-slate-700">{src.external_ref}</span>
-                              </div>
-                              {src.confidence ? (
-                                <span className="text-slate-500">
-                                  Confidence: {Math.round(Number(src.confidence) * 100)}%
-                                </span>
-                              ) : null}
-                            </div>
-                            {src.raw_text ? (
-                              <p className="mt-1.5 text-slate-600">{src.raw_text}</p>
-                            ) : null}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </CardContent>
-              </Card>
-            ) : null}
           </div>
         ) : null}
+
+        <TransactionCreateDrawer
+          open={createDrawerOpen}
+          onClose={() => setCreateDrawerOpen(false)}
+          accounts={accounts}
+          categoryNames={categoryNames}
+          onCreated={(tx, msg) => {
+            setSelectedTx(tx);
+            setBanner({ tone: "ok", text: msg });
+            refreshLedger();
+          }}
+          onError={(msg) => setBanner({ tone: "err", text: msg })}
+        />
+
+        <TransactionInspectorDrawer
+          transaction={selectedTx}
+          categoryNames={categoryNames}
+          onClose={() => setSelectedTx(null)}
+          onUpdated={(tx, msg, invalidateMerchants) => {
+            setSelectedTx(tx);
+            setBanner({ tone: "ok", text: msg });
+            refreshLedger(invalidateMerchants);
+          }}
+          onError={(msg) => setBanner({ tone: "err", text: msg })}
+        />
       </div>
     </AppShell>
   );

@@ -264,6 +264,9 @@ export interface AIObservabilityMetrics {
   clarifications_requested: number;
   timeouts_or_errors: number;
   mean_latency_ms: number;
+  total_input_tokens?: number;
+  total_output_tokens?: number;
+  total_tokens?: number;
   intent_counts: Record<string, number>;
   tool_counts: Record<string, number>;
   last_updated_at: string | null;
@@ -1255,6 +1258,12 @@ export interface AgentToolTraceItem {
   error: string | null;
 }
 
+export interface TokenUsageSummary {
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+}
+
 export interface AgentAnswerResponse {
   question: string;
   answer: string;
@@ -1269,6 +1278,7 @@ export interface AgentAnswerResponse {
   citations: DocumentCitationItem[];
   warnings: string[];
   trace: AgentToolTraceItem[];
+  token_usage?: TokenUsageSummary;
   generated_at: string;
 }
 
@@ -1287,6 +1297,9 @@ export interface ConversationMessageItem {
   citations: DocumentCitationItem[];
   warnings: string[];
   trace: AgentToolTraceItem[];
+  input_tokens?: number;
+  output_tokens?: number;
+  total_tokens?: number;
   created_at: string;
 }
 
@@ -1470,4 +1483,35 @@ export interface RagBatchPromoteResponse {
   skipped_noise: number;
   embedded_chunks: number;
   documents: FinancialDocumentItem[];
+}
+
+export interface EmailAttachmentDocumentItem {
+  id: string;
+  raw_financial_record_id: string;
+  filename: string;
+  mime_type: string;
+  file_size: number;
+  is_password_protected: boolean;
+  password_hint: string | null;
+  processing_status: string;
+  error_message: string | null;
+  email_subject: string | null;
+  email_sender: string | null;
+  email_classification: string | null;
+  received_at: string | null;
+  created_at: string;
+}
+
+export interface EmailAttachmentDocumentListResponse {
+  items: EmailAttachmentDocumentItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface EmailAttachmentIngestRequest {
+  password?: string | null;
+  account_id?: string | null;
+  document_type?: FinancialDocumentType | null;
+  auto_index?: boolean;
 }

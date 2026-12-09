@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 
+import { EmailAttachmentsPanel } from "@/components/documents/EmailAttachmentsPanel";
 import { AppShell } from "@/components/layout/AppShell";
 import { useAuth } from "@/components/providers/AppProviders";
 import { Badge } from "@/components/ui/badge";
@@ -555,6 +556,16 @@ export default function DocumentsPage() {
             </CardContent>
           </Card>
         ) : null}
+
+        {/* Synced Email Attachments & 1-Click Email RAG Promotion */}
+        <EmailAttachmentsPanel
+          userId={user?.id}
+          onSuccessMessage={(msg, docId) => {
+            setBanner({ tone: "ok", text: msg });
+            if (docId) setSelectedDocId(docId);
+          }}
+          onErrorMessage={(msg) => setBanner({ tone: "err", text: msg })}
+        />
 
         {/* Hybrid Search & Grounded RAG Query Sandbox */}
         <Card className="border-indigo-200">
