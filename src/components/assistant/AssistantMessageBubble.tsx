@@ -73,18 +73,18 @@ export function AssistantMessageBubble({
 
   return (
     <div className="flex justify-start">
-      <div className="w-full max-w-3xl space-y-3 rounded-2xl rounded-tl-sm border border-slate-200 bg-white p-4 text-sm text-slate-900 shadow-xs">
+      <div className="w-full max-w-3xl space-y-3 rounded-2xl rounded-tl-sm border border-slate-200/90 bg-white p-4 text-sm text-slate-900 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2 text-xs">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 font-semibold text-indigo-700">
-              <Bot className="h-3.5 w-3.5" />
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700">
+              <span className="flex h-5 w-5 items-center justify-center rounded-md bg-emerald-50 text-emerald-600">
+                <Bot className="h-3.5 w-3.5" />
+              </span>
               FinSight AI
             </span>
-            {msg.intent ? <Badge tone={intentTone(msg.intent)}>{msg.intent}</Badge> : null}
             <Badge tone={msg.grounded ? "emerald" : "amber"}>
               {msg.grounded ? "Grounded" : "Unverified"}
             </Badge>
-            {msg.confidence ? <Badge tone="neutral">{msg.confidence} conf</Badge> : null}
           </div>
 
           <div className="flex items-center gap-2 text-[11px] text-slate-400">
@@ -92,7 +92,7 @@ export function AssistantMessageBubble({
               className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[10px] tabular-nums text-slate-600"
               title="Prompt (input) / Completion (output) / Total LLM tokens"
             >
-              <Coins className="h-3 w-3 text-indigo-500" />
+              <Coins className="h-3 w-3 text-emerald-600" />
               In {inTok.toLocaleString()} · Out {outTok.toLocaleString()}
               {totTok > 0 ? ` (${totTok.toLocaleString()})` : ""}
             </span>
@@ -167,24 +167,35 @@ export function AssistantMessageBubble({
           </div>
         ) : null}
 
-        {msg.used_tools.length > 0 || msg.trace.length > 0 ? (
-          <div className="border-t border-slate-100 pt-2 text-xs">
-            <button
-              onClick={() => setShowTrace((prev) => !prev)}
-              className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-slate-500 hover:text-slate-800"
-            >
-              <Wrench className="h-3.5 w-3.5" />
-              Tools used: {msg.used_tools.join(", ") || "none"} ({msg.trace.length} step
-              {msg.trace.length === 1 ? "" : "s"})
-              {showTrace ? (
-                <ChevronUp className="h-3.5 w-3.5" />
+        {msg.used_tools.length > 0 || msg.trace.length > 0 || msg.intent || msg.confidence ? (
+          <div className="space-y-2 border-t border-slate-100 pt-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {msg.used_tools.length > 0 || msg.trace.length > 0 ? (
+                <button
+                  onClick={() => setShowTrace((prev) => !prev)}
+                  className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-slate-500 hover:text-slate-800"
+                >
+                  <Wrench className="h-3.5 w-3.5" />
+                  Tools used: {msg.used_tools.join(", ") || "none"} ({msg.trace.length} step
+                  {msg.trace.length === 1 ? "" : "s"})
+                  {showTrace ? (
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  )}
+                </button>
               ) : (
-                <ChevronDown className="h-3.5 w-3.5" />
+                <span />
               )}
-            </button>
 
-            {showTrace ? (
-              <div className="mt-2 space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {msg.intent ? <Badge tone={intentTone(msg.intent)}>{msg.intent}</Badge> : null}
+                {msg.confidence ? <Badge tone="neutral">{msg.confidence} conf</Badge> : null}
+              </div>
+            </div>
+
+            {showTrace && (msg.used_tools.length > 0 || msg.trace.length > 0) ? (
+              <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3">
                 {msg.trace.map((tr) => (
                   <div
                     key={`${tr.step}-${tr.tool_name}`}
@@ -195,7 +206,7 @@ export function AssistantMessageBubble({
                         Step {tr.step}: {tr.tool_name}
                       </span>
                       <div className="flex items-center gap-1.5">
-                        <Badge tone={tr.data_source === "sql_ledger" ? "emerald" : "indigo"}>
+                        <Badge tone={tr.data_source === "sql_ledger" ? "emerald" : "neutral"}>
                           {tr.data_source}
                         </Badge>
                         <Badge tone={tr.success ? "emerald" : "rose"}>

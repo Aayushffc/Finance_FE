@@ -31,3 +31,22 @@ Next.js App Router + TypeScript test console for the FinSight FastAPI backend (`
    ```
 
 5. Open `http://127.0.0.1:3000`.
+
+## Deploy on Vercel
+
+1. Push this repository to GitHub and import it into Vercel. Vercel detects the
+   Next.js app automatically; keep the root directory at the repository root
+   and use the default install, build, and output settings.
+2. In the Vercel project's **Settings → Environment Variables**, add:
+
+   | Name | Value |
+   | --- | --- |
+   | `NEXT_PUBLIC_API_BASE_URL` | The public HTTPS origin of your deployed FastAPI backend, without a trailing slash |
+   | `NEXT_PUBLIC_API_V1_PREFIX` | `/api/v1` |
+
+   These `NEXT_PUBLIC_` values are included in the browser bundle, so do not put
+   secrets in them. Set them for each Vercel environment you use and redeploy
+   after changing them.
+3. Configure the backend to allow requests from your Vercel deployment's
+   origin. The frontend deployment does not deploy the FastAPI backend; the
+   backend must be hosted and reachable separately.

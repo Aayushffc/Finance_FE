@@ -17,9 +17,9 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
     "bg-emerald-600 text-white shadow-xs hover:bg-emerald-700 focus-visible:ring-emerald-500",
   secondary:
-    "bg-indigo-600 text-white shadow-xs hover:bg-indigo-700 focus-visible:ring-indigo-500",
+    "bg-slate-900 text-white shadow-xs hover:bg-slate-800 focus-visible:ring-slate-700",
   outline:
-    "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 focus-visible:ring-slate-400",
+    "border border-slate-200 bg-white text-slate-700 shadow-2xs hover:bg-slate-50 hover:text-slate-900 focus-visible:ring-emerald-500",
   ghost: "text-slate-600 hover:bg-slate-100 hover:text-slate-900 focus-visible:ring-slate-400",
   danger: "bg-rose-600 text-white shadow-xs hover:bg-rose-700 focus-visible:ring-rose-500",
 };

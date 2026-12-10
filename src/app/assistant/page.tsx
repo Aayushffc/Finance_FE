@@ -228,7 +228,7 @@ export default function AssistantPage() {
   return (
     <AppShell
       title="AI Financial Assistant"
-      subtitle="Multi-turn LangGraph agent grounded on SQL ledger truth and citation-backed document RAG."
+      subtitle="Ask questions about your accounts, ledger cashflow, and imported statements."
       actions={
         <div className="flex flex-wrap gap-2">
           <Button
@@ -313,8 +313,8 @@ export default function AssistantPage() {
                           }}
                           className={`group flex cursor-pointer items-start justify-between gap-2 rounded-xl border p-2.5 transition ${
                             active
-                              ? "border-emerald-300 bg-emerald-50"
-                              : "border-slate-200 bg-slate-50/40 hover:bg-slate-50"
+                              ? "border-emerald-300 bg-emerald-50/90 shadow-2xs"
+                              : "border-slate-200/80 bg-slate-50/70 hover:border-slate-300 hover:bg-slate-50"
                           }`}
                         >
                           <div className="min-w-0">
@@ -361,14 +361,14 @@ export default function AssistantPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     {threadTokens.total > 0 ? (
                       <Badge tone="neutral">
-                        <Coins className="mr-1 h-3 w-3 text-indigo-600" />
+                        <Coins className="mr-1 h-3 w-3 text-emerald-600" />
                         Thread: {threadTokens.input.toLocaleString()} in ·{" "}
                         {threadTokens.output.toLocaleString()} out (
                         {threadTokens.total.toLocaleString()})
                       </Badge>
                     ) : null}
                     {lastTurnTurnsUsed !== null ? (
-                      <Badge tone="indigo">Memory: {lastTurnTurnsUsed} prior turns</Badge>
+                      <Badge tone="neutral">Memory: {lastTurnTurnsUsed} prior turns</Badge>
                     ) : null}
                   </div>
                 </div>
@@ -376,7 +376,7 @@ export default function AssistantPage() {
 
               <CardContent className="flex min-h-0 flex-1 flex-col justify-between gap-3 pt-4">
                 {/* Message Thread */}
-                <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
+                <div className="min-h-0 flex-1 space-y-4 overflow-y-auto rounded-xl border border-slate-200/80 bg-slate-50/90 p-3 sm:p-4">
                   {!selectedConvId || (activeMessages.length === 0 && !activeConvQuery.isLoading) ? (
                     <div className="space-y-4 py-6">
                       <EmptyState
@@ -410,7 +410,7 @@ export default function AssistantPage() {
                   )}
 
                   {chatMutation.isPending ? (
-                    <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 text-xs text-indigo-800">
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-3 text-xs text-emerald-900">
                       Running LangGraph SQL &amp; RAG tools...
                     </div>
                   ) : null}

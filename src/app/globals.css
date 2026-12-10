@@ -2,10 +2,13 @@
 
 :root {
   color-scheme: light;
+  --surface-canvas: #eef2f6;
+  --surface-card: #ffffff;
+  --surface-muted: #f8fafc;
 }
 
 body {
-  background-color: #f8fafc;
+  background-color: var(--surface-canvas);
   color: #0f172a;
   font-family:
     ui-sans-serif,
@@ -17,4 +20,5 @@ body {
     "Helvetica Neue",
     Arial,
     sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
