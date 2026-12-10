@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -8,31 +8,34 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ClipboardCheck,
-  FileSearch,
   Mail,
-  Paperclip,
   RefreshCw,
   ScanSearch,
   Sparkles,
+  Trash2,
   Wand2,
   X,
 } from "lucide-react";
 
 import { AppShell } from "@/components/layout/AppShell";
 import { useAuth } from "@/components/providers/AppProviders";
+import { RawEmailQueueCard } from "@/components/review/RawEmailQueueCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { SlideOver } from "@/components/ui/drawer";
-import { Input, Label, Select } from "@/components/ui/input";
+import { Dropdown, type DropdownOption } from "@/components/ui/dropdown";
+import { Input, Label } from "@/components/ui/input";
 import { EmptyState, ErrorAlert, LoadingSkeleton } from "@/components/ui/state-views";
 import {
   ApiClientError,
-  classifyPendingRawRecords,
   confirmTransactionMatch,
-  extractPendingRawRecords,
   getMatchReviewQueue,
+  ignoreRawRecord,
+  ignoreRawRecordsBatch,
   inspectRawAttachment,
   listAccounts,
   listCategoryTaxonomy,
@@ -47,6 +50,7 @@ import {
   rejectTransactionMatch,
   retryFailedRawRecords,
   scanDuplicates,
+  smartProcessRawRecords,
 } from "@/lib/api";
 import { formatCurrency, formatDateTime } from "@/lib/utils";
 import type {
@@ -63,6 +67,60 @@ import type {
 } from "@/types/api";
 
 type ReviewTab = "raw" | "matches";
+
+const RAW_STATUS_OPTIONS: DropdownOption<string>[] = [
+  { value: "extracted", label: "Ready to Review (extracted)" },
+  { value: "", label: "All Processing States" },
+  { value: "fetched", label: "Pending Sorting (fetched)" },
+  { value: "classified", label: "Classified (classified)" },
+  { value: "linked", label: "Approved & Promoted (linked)" },
+  { value: "ignored", label: "Ignored / Junk (ignored)" },
+  { value: "failed", label: "Failed Extraction (failed)" },
+];
+
+const RAW_CLASS_OPTIONS: DropdownOption<string>[] = [
+  { value: "", label: "All Classifications" },
+  { value: "upi_alert", label: "UPI Alerts" },
+  { value: "card_alert", label: "Credit Card Alerts" },
+  { value: "bank_alert", label: "Bank Alerts" },
+  { value: "salary", label: "Salary Credits" },
+  { value: "refund", label: "Refunds" },
+  { value: "order_receipt", label: "Order Receipts" },
+  { value: "statement", label: "Statements" },
+  { value: "bill_reminder", label: "Bill Reminders" },
+  { value: "ignored", label: "Ignored / Promo" },
+];
+
+const MATCH_HISTORY_OPTIONS: DropdownOption<MatchStatus | "">[] = [
+  { value: "", label: "All Statuses" },
+  { value: "suggested", label: "Suggested" },
+  { value: "auto_confirmed", label: "Auto Confirmed" },
+  { value: "confirmed", label: "Confirmed" },
+  { value: "rejected", label: "Rejected" },
+];
+
+const DIRECTION_OPTIONS: DropdownOption<TransactionDirection>[] = [
+  { value: "debit", label: "Debit (Out)" },
+  { value: "credit", label: "Credit (In)" },
+];
+
+const KIND_OPTIONS: DropdownOption<TransactionKind>[] = [
+  { value: "expense", label: "Expense" },
+  { value: "income", label: "Income" },
+  { value: "refund", label: "Refund" },
+  { value: "transfer", label: "Transfer" },
+  { value: "card_payment", label: "Card Payment" },
+];
+
+const METHOD_OPTIONS: DropdownOption<PaymentMethod>[] = [
+  { value: "upi", label: "UPI" },
+  { value: "credit_card", label: "Credit Card" },
+  { value: "debit_card", label: "Debit Card" },
+  { value: "net_banking", label: "Net Banking" },
+  { value: "bank_transfer", label: "Bank Transfer" },
+  { value: "auto_debit", label: "Auto-Debit" },
+  { value: "cash", label: "Cash" },
+];
 
 function toneForStatus(status: string): "emerald" | "indigo" | "amber" | "rose" | "neutral" {
   switch (status) {
@@ -146,11 +204,15 @@ export default function ReviewQueuePage() {
   const [activeTab, setActiveTab] = useState<ReviewTab>("raw");
   const [banner, setBanner] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
 
-  // Batch Promotion state
+  // Batch Pipeline state
   const [defaultBatchAccountId, setDefaultBatchAccountId] = useState("");
+  const [useLlmForExtract, setUseLlmForExtract] = useState(true);
   const [batchPromoteResult, setBatchPromoteResult] =
     useState<RawRecordBatchPromoteResponse | null>(null);
   const [ragPromoteResult, setRagPromoteResult] = useState<RagBatchPromoteResponse | null>(null);
+
+  // Inline quick account picks per email row
+  const [pickedAccounts, setPickedAccounts] = useState<Record<string, string>>({});
 
   // Single Record Promote Drawer state
   const [promotingRecord, setPromotingRecord] = useState<RawFinancialRecordDetail | null>(null);
@@ -172,7 +234,8 @@ export default function ReviewQueuePage() {
   // Raw records filters & inspector
   const [rawStatusFilter, setRawStatusFilter] = useState("extracted");
   const [rawClassFilter, setRawClassFilter] = useState("");
-  const [useLlmForExtract, setUseLlmForExtract] = useState(false);
+  const [rawOffset, setRawOffset] = useState(0);
+  const rawLimit = 25;
   const [expandedRecordId, setExpandedRecordId] = useState<string | null>(null);
   const [inspectedAttachments, setInspectedAttachments] = useState<
     Record<string, AttachmentInspectionResponse>
@@ -203,12 +266,13 @@ export default function ReviewQueuePage() {
   });
 
   const rawRecordsQuery = useQuery({
-    queryKey: ["raw-records", user?.id, rawStatusFilter, rawClassFilter],
+    queryKey: ["raw-records", user?.id, rawStatusFilter, rawClassFilter, rawOffset],
     queryFn: () =>
       listRawRecords({
         processing_status: rawStatusFilter || undefined,
         classification: rawClassFilter || undefined,
-        limit: 60,
+        limit: rawLimit,
+        offset: rawOffset,
       }),
   });
 
@@ -217,15 +281,18 @@ export default function ReviewQueuePage() {
     void queryClient.invalidateQueries({ queryKey: ["match-review-queue"] });
     void queryClient.invalidateQueries({ queryKey: ["match-history"] });
     void queryClient.invalidateQueries({ queryKey: ["transactions"] });
+    void queryClient.invalidateQueries({ queryKey: ["merchants"] });
+    void queryClient.invalidateQueries({ queryKey: ["accounts-list"] });
+    void queryClient.invalidateQueries({ queryKey: ["accounts-summary"] });
     void queryClient.invalidateQueries({ queryKey: ["documents-list"] });
     void queryClient.invalidateQueries({ queryKey: ["dashboard-overview"] });
   };
 
-  function openPromoteDrawer(rec: RawFinancialRecordDetail) {
+  function openPromoteDrawer(rec: RawFinancialRecordDetail, overrideAccountId?: string) {
     const ext = rec.extracted_payload ?? {};
     const matchedAcc = matchAccountByHint(accounts, ext.account_hint);
     setPromotingRecord(rec);
-    setPAccountId(matchedAcc?.id ?? accounts[0]?.id ?? "");
+    setPAccountId(overrideAccountId ?? matchedAcc?.id ?? accounts[0]?.id ?? "");
     setPAmount(ext.amount ? String(ext.amount) : "");
     setPDirection(ext.direction === "credit" ? "credit" : "debit");
     setPKind(
@@ -257,6 +324,27 @@ export default function ReviewQueuePage() {
     setPDupWarning(null);
   }
 
+  const smartProcessMutation = useMutation({
+    mutationFn: () =>
+      smartProcessRawRecords({
+        limit: 100,
+        use_llm_fallback: useLlmForExtract,
+      }),
+    onSuccess: (res) => {
+      setBanner({
+        tone: "ok",
+        text: `Sorted ${res.classified_count} pending emails -> ${res.extracted_count} transaction candidates extracted, ${res.ignored_count} promo/OTP junk filtered out, ${res.failed_count} failed.`,
+      });
+      refreshAll();
+    },
+    onError: (err) => {
+      setBanner({
+        tone: "err",
+        text: err instanceof ApiClientError ? err.message : "Smart AI processing failed.",
+      });
+    },
+  });
+
   const batchPromoteMutation = useMutation({
     mutationFn: () =>
       promoteRawRecordsBatch({
@@ -270,7 +358,7 @@ export default function ReviewQueuePage() {
       setBatchPromoteResult(res);
       setBanner({
         tone: "ok",
-        text: `Batch promoted ${res.promoted} of ${res.scanned} extracted emails (${res.needs_account_review} awaiting account match, ${res.duplicates_flagged} duplicate hints).`,
+        text: `Auto-approved ${res.promoted} transactions (normalized + merchant resolved + categorized). ${res.needs_account_review} awaiting account selection, ${res.duplicates_flagged} duplicate hints.`,
       });
       refreshAll();
     },
@@ -288,7 +376,7 @@ export default function ReviewQueuePage() {
       setRagPromoteResult(res);
       setBanner({
         tone: "ok",
-        text: `Indexed ${res.promoted} high-signal emails into RAG (${res.embedded_chunks} chunks embedded, ${res.skipped_noise} OTP/noise skipped).`,
+        text: `Indexed ${res.promoted} statement/bill emails into RAG (${res.embedded_chunks} chunks embedded, ${res.skipped_noise} OTP/noise skipped).`,
       });
       refreshAll();
     },
@@ -296,6 +384,93 @@ export default function ReviewQueuePage() {
       setBanner({
         tone: "err",
         text: err instanceof ApiClientError ? err.message : "RAG indexing failed.",
+      });
+    },
+  });
+
+  const quickApproveMutation = useMutation({
+    mutationFn: ({ rec, accountId }: { rec: RawFinancialRecordDetail; accountId: string }) => {
+      const ext = rec.extracted_payload ?? {};
+      const direction: TransactionDirection = ext.direction === "credit" ? "credit" : "debit";
+      const kind: TransactionKind =
+        typeof ext.kind === "string" &&
+        ["expense", "income", "transfer", "card_payment", "refund"].includes(ext.kind)
+          ? (ext.kind as TransactionKind)
+          : direction === "credit"
+            ? "income"
+            : "expense";
+      const method: PaymentMethod =
+        typeof ext.payment_method === "string" &&
+        [
+          "cash",
+          "upi",
+          "credit_card",
+          "debit_card",
+          "net_banking",
+          "auto_debit",
+          "bank_transfer",
+        ].includes(ext.payment_method)
+          ? (ext.payment_method as PaymentMethod)
+          : "upi";
+      return promoteRawRecordToTransaction(rec.id, {
+        account_id: accountId,
+        direction,
+        kind,
+        amount: Number(ext.amount),
+        payment_method: method,
+      });
+    },
+    onSuccess: (res) => {
+      setBanner({
+        tone: "ok",
+        text: res.created
+          ? `Approved & added "${res.transaction.merchant_name || res.transaction.description}" to ${res.transaction.account?.name ?? "account"}.`
+          : "Record was already linked to a ledger transaction.",
+      });
+      refreshAll();
+    },
+    onError: (err, vars) => {
+      if (err instanceof ApiClientError && err.status === 409) {
+        openPromoteDrawer(vars.rec, vars.accountId);
+        setPDupWarning(
+          `${err.message} Check "Confirm potential duplicates" below if this is a distinct transaction.`,
+        );
+        return;
+      }
+      setBanner({
+        tone: "err",
+        text: err instanceof ApiClientError ? err.message : "Quick approval failed.",
+      });
+    },
+  });
+
+  const ignoreOneMutation = useMutation({
+    mutationFn: (recordId: string) => ignoreRawRecord(recordId),
+    onSuccess: () => {
+      setBanner({ tone: "ok", text: "Marked email as ignored / junk." });
+      refreshAll();
+    },
+    onError: (err) => {
+      setBanner({
+        tone: "err",
+        text: err instanceof ApiClientError ? err.message : "Could not ignore email.",
+      });
+    },
+  });
+
+  const ignoreIncompleteMutation = useMutation({
+    mutationFn: (ids: string[]) => ignoreRawRecordsBatch(ids),
+    onSuccess: (res) => {
+      setBanner({
+        tone: "ok",
+        text: `Marked ${res.ignored_count} incomplete / non-transaction email(s) as ignored.`,
+      });
+      refreshAll();
+    },
+    onError: (err) => {
+      setBanner({
+        tone: "err",
+        text: err instanceof ApiClientError ? err.message : "Bulk ignore failed.",
       });
     },
   });
@@ -329,7 +504,7 @@ export default function ReviewQueuePage() {
       setBanner({
         tone: "ok",
         text: res.created
-          ? "Promoted email record to canonical ledger transaction."
+          ? "Promoted email record to canonical ledger (normalized & categorized)."
           : "Record was already linked to a canonical transaction.",
       });
       refreshAll();
@@ -357,12 +532,6 @@ export default function ReviewQueuePage() {
       });
       refreshAll();
     },
-    onError: (err) => {
-      setBanner({
-        tone: "err",
-        text: err instanceof ApiClientError ? err.message : "Duplicate scan failed.",
-      });
-    },
   });
 
   const matchRefundsMutation = useMutation({
@@ -373,12 +542,6 @@ export default function ReviewQueuePage() {
         text: `Refund matcher scanned ${res.scanned_refunds} refunds: ${res.auto_confirmed} confirmed, ${res.suggested} suggested.`,
       });
       refreshAll();
-    },
-    onError: (err) => {
-      setBanner({
-        tone: "err",
-        text: err instanceof ApiClientError ? err.message : "Refund matching failed.",
-      });
     },
   });
 
@@ -391,12 +554,6 @@ export default function ReviewQueuePage() {
       });
       refreshAll();
     },
-    onError: (err) => {
-      setBanner({
-        tone: "err",
-        text: err instanceof ApiClientError ? err.message : "Pending match failed.",
-      });
-    },
   });
 
   const confirmMutation = useMutation({
@@ -406,12 +563,6 @@ export default function ReviewQueuePage() {
       setBanner({ tone: "ok", text: "Match confirmed and provenance consolidated." });
       refreshAll();
     },
-    onError: (err) => {
-      setBanner({
-        tone: "err",
-        text: err instanceof ApiClientError ? err.message : "Confirm failed.",
-      });
-    },
   });
 
   const rejectMutation = useMutation({
@@ -419,31 +570,6 @@ export default function ReviewQueuePage() {
       rejectTransactionMatch(matchId, reason),
     onSuccess: () => {
       setBanner({ tone: "ok", text: "Match rejected; transactions kept independent." });
-      refreshAll();
-    },
-    onError: (err) => {
-      setBanner({
-        tone: "err",
-        text: err instanceof ApiClientError ? err.message : "Reject failed.",
-      });
-    },
-  });
-
-  const classifyPendingMutation = useMutation({
-    mutationFn: () => classifyPendingRawRecords(100),
-    onSuccess: (res) => {
-      setBanner({ tone: "ok", text: `Classified ${res.processed_count} fetched email records.` });
-      refreshAll();
-    },
-  });
-
-  const extractPendingMutation = useMutation({
-    mutationFn: () => extractPendingRawRecords(useLlmForExtract, 100),
-    onSuccess: (res) => {
-      setBanner({
-        tone: "ok",
-        text: `Extracted candidates from ${res.processed_count} classified records.`,
-      });
       refreshAll();
     },
   });
@@ -484,10 +610,59 @@ export default function ReviewQueuePage() {
   const historyItems = matchHistoryQuery.data?.items ?? [];
   const rawRecords = rawRecordsQuery.data?.items ?? [];
 
+  const incompleteRecordIds = useMemo(
+    () =>
+      rawRecords
+        .filter((rec) => {
+          if (
+            rec.processing_status === "ignored" ||
+            rec.processing_status === "linked" ||
+            rec.classification === "statement" ||
+            rec.classification === "bill_reminder"
+          ) {
+            return false;
+          }
+          const amt = Number(rec.extracted_payload?.amount ?? 0);
+          return rec.processing_status === "extracted" && (!Number.isFinite(amt) || amt <= 0);
+        })
+        .map((r) => r.id),
+    [rawRecords],
+  );
+
+  const fallbackAccountOptions: DropdownOption<string>[] = useMemo(
+    () => [
+      { value: "", label: "Match via card/bank last-4 digits only" },
+      ...accounts.map((a) => ({
+        value: a.id,
+        label: `Fallback: ${a.name}`,
+        description: a.account_type,
+      })),
+    ],
+    [accounts],
+  );
+
+  const drawerAccountOptions: DropdownOption<string>[] = useMemo(
+    () =>
+      accounts.map((a) => ({
+        value: a.id,
+        label: a.name,
+        description: `${a.account_type}${a.masked_number ? ` · ${a.masked_number}` : ""}`,
+      })),
+    [accounts],
+  );
+
+  const categoryOptions: DropdownOption<string>[] = useMemo(
+    () => [
+      { value: "", label: "Auto-categorize automatically" },
+      ...categories.map((c) => ({ value: c.name, label: c.name })),
+    ],
+    [categories],
+  );
+
   return (
     <AppShell
-      title="Promotion & Review Queue"
-      subtitle="Auto-promote extracted Gmail transactions to the SQL ledger, index high-signal emails into RAG, and resolve uncertain matches."
+      title="Email Review & Approval Queue"
+      subtitle="Run AI junk filtering & field extraction, confirm target accounts, and approve transactions into your ledger."
       actions={
         <div className="flex flex-wrap gap-2">
           <Button
@@ -497,7 +672,16 @@ export default function ReviewQueuePage() {
             onClick={() => ragBatchPromoteMutation.mutate()}
           >
             <BookOpen className="h-4 w-4 text-indigo-600" />
-            Index Notices → RAG
+            Index Statements → RAG
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            loading={smartProcessMutation.isPending}
+            onClick={() => smartProcessMutation.mutate()}
+          >
+            <Wand2 className="h-4 w-4 text-emerald-600" />
+            1. AI Sort &amp; Extract
           </Button>
           <Button
             size="sm"
@@ -506,17 +690,17 @@ export default function ReviewQueuePage() {
             onClick={() => batchPromoteMutation.mutate()}
           >
             <Sparkles className="h-4 w-4" />
-            Auto-Promote → Ledger
+            2. Auto-Approve Matched
           </Button>
         </div>
       }
     >
       <div className="space-y-6">
-        {/* Pipeline Control Card when accounts are missing OR showing quick summary */}
+        {/* Guided Pipeline Card */}
         {accounts.length === 0 ? (
           <ErrorAlert
             title="Add at least one Account or Credit Card first"
-            message="Synced emails need a destination account (e.g., HDFC Bank XX1234 or ICICI Card •••• 9876) before they can be promoted to the ledger."
+            message="Synced emails need a destination account (e.g., Kotak XX6392 or ICICI Card •••• 4004) before transactions can post to your ledger."
             action={
               <Link href="/accounts">
                 <Button size="sm">
@@ -529,36 +713,34 @@ export default function ReviewQueuePage() {
         ) : (
           <Card className="border-emerald-200 bg-gradient-to-br from-emerald-50/40 to-white">
             <CardContent className="flex flex-col gap-4 pt-5 lg:flex-row lg:items-center lg:justify-between">
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <p className="text-sm font-semibold text-slate-900">
-                  One-Click Email Promotion Pipeline
+                  2-Step Automatic Pipeline (Code Rules + Groq AI)
                 </p>
                 <p className="text-xs text-slate-600">
-                  Matches <span className="font-mono">account_hint</span> digits against your{" "}
-                  <strong>{accounts.length}</strong> active account(s), resolves merchants,
-                  auto-categorizes, and leaves ambiguous alerts below for quick confirmation.
+                  <strong>Step 1 (AI Sort &amp; Extract):</strong> Strips promotional junk, keeps
+                  statements in Statements/Documents, and cleans merchants &amp; amounts via Groq.{" "}
+                  <strong>Step 2 (Auto-Approve):</strong> Links matching last-4 hints to your{" "}
+                  <strong>{accounts.length}</strong> account(s), normalizes text, resolves canonical
+                  merchants, and categorizes automatically. Historical emails do not disturb today&apos;s
+                  base balance.
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Select
-                  className="h-8 w-52 text-xs"
-                  value={defaultBatchAccountId}
-                  onChange={(e) => setDefaultBatchAccountId(e.target.value)}
-                >
-                  <option value="">No default fallback (only hint/single)</option>
-                  {accounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      Fallback: {a.name}
-                    </option>
-                  ))}
-                </Select>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <div className="w-60">
+                  <Dropdown
+                    value={defaultBatchAccountId}
+                    onChange={setDefaultBatchAccountId}
+                    options={fallbackAccountOptions}
+                  />
+                </div>
                 <Button
                   size="sm"
                   loading={batchPromoteMutation.isPending}
                   onClick={() => batchPromoteMutation.mutate()}
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  Run Auto-Promote
+                  Approve Ready Now
                 </Button>
               </div>
             </CardContent>
@@ -569,66 +751,82 @@ export default function ReviewQueuePage() {
           <div className="grid gap-3 rounded-xl border border-indigo-200 bg-indigo-50/70 p-4 text-xs sm:grid-cols-5">
             <div>
               <p className="text-indigo-600">Scanned</p>
-              <p className="text-base font-bold text-slate-900">{batchPromoteResult.scanned}</p>
+              <p className="text-base font-bold tabular-nums text-slate-900">
+                {batchPromoteResult.scanned}
+              </p>
             </div>
             <div>
-              <p className="text-emerald-700">Promoted</p>
-              <p className="text-base font-bold text-emerald-700">{batchPromoteResult.promoted}</p>
+              <p className="text-emerald-700">Approved &amp; Posted</p>
+              <p className="text-base font-bold tabular-nums text-emerald-700">
+                {batchPromoteResult.promoted}
+              </p>
             </div>
             <div>
               <p className="text-amber-700">Needs Account</p>
-              <p className="text-base font-bold text-amber-800">
+              <p className="text-base font-bold tabular-nums text-amber-800">
                 {batchPromoteResult.needs_account_review}
               </p>
             </div>
             <div>
-              <p className="text-rose-700">Duplicates Flagged</p>
-              <p className="text-base font-bold text-rose-700">
-                {batchPromoteResult.duplicates_flagged}
+              <p className="text-slate-600">Already Linked</p>
+              <p className="text-base font-bold tabular-nums text-slate-700">
+                {batchPromoteResult.skipped_existing}
               </p>
             </div>
             <div>
-              <p className="text-slate-500">Incomplete</p>
-              <p className="text-base font-bold text-slate-700">
-                {batchPromoteResult.skipped_incomplete}
+              <p className="text-rose-700">Duplicates / Incomplete</p>
+              <p className="text-base font-bold tabular-nums text-rose-700">
+                {batchPromoteResult.duplicates_flagged} / {batchPromoteResult.skipped_incomplete}
               </p>
             </div>
           </div>
         ) : null}
 
         {ragPromoteResult ? (
-          <div className="rounded-xl border border-indigo-200 bg-white px-4 py-3 text-xs text-slate-700">
-            <strong>RAG Index Summary:</strong> Scanned {ragPromoteResult.scanned} high-signal
-            emails · Promoted <strong>{ragPromoteResult.promoted}</strong> · Embedded{" "}
-            <strong>{ragPromoteResult.embedded_chunks}</strong> chunks · Unchanged{" "}
-            {ragPromoteResult.unchanged} · Skipped OTP/noise {ragPromoteResult.skipped_noise}.
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-white px-4 py-3 text-xs">
+            <span>
+              RAG Batch: scanned {ragPromoteResult.scanned}, promoted{" "}
+              <strong>{ragPromoteResult.promoted}</strong>, unchanged {ragPromoteResult.unchanged},
+              skipped noise {ragPromoteResult.skipped_noise} ({ragPromoteResult.embedded_chunks}{" "}
+              embedded chunks).
+            </span>
+            <Link href="/documents" className="font-semibold text-indigo-700 hover:underline">
+              View in Documents →
+            </Link>
           </div>
         ) : null}
 
         {/* Tabs */}
-        <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
-          <button
-            onClick={() => setActiveTab("raw")}
-            className={`inline-flex cursor-pointer items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
-              activeTab === "raw"
-                ? "bg-emerald-600 text-white shadow-xs"
-                : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"
-            }`}
-          >
-            <Mail className="h-3.5 w-3.5" />
-            Email Extraction &amp; Promotion ({rawRecordsQuery.data?.total ?? 0})
-          </button>
-          <button
-            onClick={() => setActiveTab("matches")}
-            className={`inline-flex cursor-pointer items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
-              activeTab === "matches"
-                ? "bg-emerald-600 text-white shadow-xs"
-                : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"
-            }`}
-          >
-            <ClipboardCheck className="h-3.5 w-3.5" />
-            Duplicate / Refund Queue ({reviewQueueQuery.data?.total ?? 0})
-          </button>
+        <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+          {[
+            {
+              id: "raw" as const,
+              label: `Extracted Emails (${rawRecordsQuery.data?.total ?? 0})`,
+              icon: Mail,
+            },
+            {
+              id: "matches" as const,
+              label: `Duplicate & Refund Matches (${reviewQueueQuery.data?.total ?? 0})`,
+              icon: ClipboardCheck,
+            },
+          ].map((t) => {
+            const Icon = t.icon;
+            const active = activeTab === t.id;
+            return (
+              <button
+                key={t.id}
+                onClick={() => setActiveTab(t.id)}
+                className={`inline-flex cursor-pointer items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+                  active
+                    ? "bg-emerald-600 text-white shadow-xs"
+                    : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50 hover:text-slate-900"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {t.label}
+              </button>
+            );
+          })}
         </div>
 
         {banner ? (
@@ -654,8 +852,8 @@ export default function ReviewQueuePage() {
                 <div>
                   <CardTitle>Synced Financial Emails</CardTitle>
                   <CardDescription>
-                    Review extracted amounts, hints &amp; PDF attachments, or promote any extracted
-                    email directly into your canonical ledger.
+                    Confirm destination accounts, ignore any leftover promo emails with ×, or approve
+                    transactions into your ledger.
                   </CardDescription>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -665,23 +863,16 @@ export default function ReviewQueuePage() {
                       checked={useLlmForExtract}
                       onChange={(e) => setUseLlmForExtract(e.target.checked)}
                     />
-                    Groq fallback
+                    Use Groq AI filtering &amp; cleanup
                   </label>
                   <Button
                     size="sm"
                     variant="outline"
-                    loading={classifyPendingMutation.isPending}
-                    onClick={() => classifyPendingMutation.mutate()}
+                    loading={smartProcessMutation.isPending}
+                    onClick={() => smartProcessMutation.mutate()}
                   >
-                    Classify Pending
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    loading={extractPendingMutation.isPending}
-                    onClick={() => extractPendingMutation.mutate()}
-                  >
-                    Extract Classified
+                    <Wand2 className="h-3.5 w-3.5 text-emerald-600" />
+                    Sort Pending
                   </Button>
                   <Button
                     size="sm"
@@ -692,40 +883,39 @@ export default function ReviewQueuePage() {
                     <RefreshCw className="h-3.5 w-3.5" />
                     Retry Failed
                   </Button>
+                  {incompleteRecordIds.length > 0 ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      loading={ignoreIncompleteMutation.isPending}
+                      onClick={() => ignoreIncompleteMutation.mutate(incompleteRecordIds)}
+                      className="text-rose-700 hover:bg-rose-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Ignore {incompleteRecordIds.length} Incomplete
+                    </Button>
+                  ) : null}
                 </div>
               </div>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="flex flex-wrap gap-2">
-                <Select
-                  className="w-44"
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:max-w-xl">
+                <Dropdown
                   value={rawStatusFilter}
-                  onChange={(e) => setRawStatusFilter(e.target.value)}
-                >
-                  <option value="">All Processing States</option>
-                  <option value="extracted">extracted (ready to promote)</option>
-                  <option value="linked">linked (promoted)</option>
-                  <option value="classified">classified</option>
-                  <option value="fetched">fetched</option>
-                  <option value="ignored">ignored</option>
-                  <option value="failed">failed</option>
-                </Select>
-                <Select
-                  className="w-44"
+                  onChange={(val) => {
+                    setRawStatusFilter(val);
+                    setRawOffset(0);
+                  }}
+                  options={RAW_STATUS_OPTIONS}
+                />
+                <Dropdown
                   value={rawClassFilter}
-                  onChange={(e) => setRawClassFilter(e.target.value)}
-                >
-                  <option value="">All Classifications</option>
-                  <option value="upi_alert">upi_alert</option>
-                  <option value="card_alert">card_alert</option>
-                  <option value="bank_alert">bank_alert</option>
-                  <option value="statement">statement</option>
-                  <option value="bill_reminder">bill_reminder</option>
-                  <option value="salary">salary</option>
-                  <option value="refund">refund</option>
-                  <option value="order_receipt">order_receipt</option>
-                  <option value="ignored">ignored</option>
-                </Select>
+                  onChange={(val) => {
+                    setRawClassFilter(val);
+                    setRawOffset(0);
+                  }}
+                  options={RAW_CLASS_OPTIONS}
+                />
               </div>
 
               {rawRecordsQuery.isLoading ? (
@@ -740,146 +930,82 @@ export default function ReviewQueuePage() {
                 />
               ) : rawRecords.length === 0 ? (
                 <EmptyState
-                  title="No records in this filter"
-                  description="Switch the filter to 'All Processing States' or run a Gmail sync on the Connections page."
+                  title="No emails waiting in this view"
+                  description="Sync more emails on Connections, click 'Sort Pending' above, or switch the state filter to inspect approved or ignored emails."
                 />
               ) : (
                 <div className="space-y-3">
                   {rawRecords.map((rec) => {
-                    const expanded = expandedRecordId === rec.id;
                     const ext = rec.extracted_payload ?? {};
                     const matchedAcc = matchAccountByHint(accounts, ext.account_hint);
+                    const pickedAccId = pickedAccounts[rec.id] ?? "";
                     return (
-                      <div
+                      <RawEmailQueueCard
                         key={rec.id}
-                        className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 text-xs"
-                      >
-                        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                          <div className="min-w-0 space-y-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <Badge tone={toneForStatus(rec.processing_status)}>
-                                {rec.processing_status}
-                              </Badge>
-                              <Badge tone="indigo">{rec.classification}</Badge>
-                              {ext.amount ? (
-                                <Badge tone="emerald">
-                                  {formatCurrency(
-                                    String(ext.amount),
-                                    typeof ext.currency === "string" ? ext.currency : currency,
-                                  )}{" "}
-                                  ({String(ext.direction ?? "")})
-                                </Badge>
-                              ) : null}
-                              {ext.account_hint ? (
-                                <Badge tone={matchedAcc ? "emerald" : "amber"}>
-                                  {matchedAcc
-                                    ? `Matched: ${matchedAcc.name}`
-                                    : `Unlinked hint: XX${String(ext.account_hint)}`}
-                                </Badge>
-                              ) : null}
-                              {rec.attachments.length > 0 ? (
-                                <Badge tone="neutral">
-                                  <Paperclip className="h-3 w-3" />
-                                  {rec.attachments.length}
-                                </Badge>
-                              ) : null}
-                            </div>
-                            <p className="truncate text-sm font-semibold text-slate-900">
-                              {rec.subject || "(No subject)"}
-                            </p>
-                            <p className="truncate text-slate-500">
-                              {rec.sender} · {formatDateTime(rec.received_at)}
-                            </p>
-                          </div>
-
-                          <div className="flex shrink-0 items-center gap-2">
-                            {rec.processing_status === "extracted" ? (
-                              <Button
-                                size="sm"
-                                disabled={accounts.length === 0}
-                                onClick={() => openPromoteDrawer(rec)}
-                              >
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                                Promote
-                              </Button>
-                            ) : null}
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => setExpandedRecordId(expanded ? null : rec.id)}
-                            >
-                              {expanded ? "Hide" : "Inspect"}
-                            </Button>
-                          </div>
-                        </div>
-
-                        {expanded ? (
-                          <div className="mt-3 space-y-3 border-t border-slate-200 pt-3">
-                            {rec.snippet ? (
-                              <p className="rounded-lg bg-white p-2.5 text-slate-700">
-                                {rec.snippet}
-                              </p>
-                            ) : null}
-                            {rec.extracted_payload ? (
-                              <pre className="overflow-x-auto rounded-lg border border-emerald-200 bg-emerald-50/50 p-2.5 font-mono text-[11px] text-slate-800">
-                                {JSON.stringify(rec.extracted_payload, null, 2)}
-                              </pre>
-                            ) : null}
-                            {rec.attachments.length > 0 ? (
-                              <div className="space-y-2">
-                                {rec.attachments.map((att) => {
-                                  const inspected = inspectedAttachments[att.id];
-                                  return (
-                                    <div
-                                      key={att.id}
-                                      className="rounded-lg border border-slate-200 bg-white p-3"
-                                    >
-                                      <div className="flex flex-wrap items-center justify-between gap-2">
-                                        <div>
-                                          <p className="font-semibold text-slate-900">
-                                            {att.filename}
-                                          </p>
-                                          <p className="text-[11px] text-slate-500">
-                                            {att.mime_type} · {att.file_size} bytes
-                                          </p>
-                                        </div>
-                                        {att.gmail_attachment_id ? (
-                                          <Button
-                                            size="sm"
-                                            variant="outline"
-                                            loading={inspectAttachmentMutation.isPending}
-                                            onClick={() =>
-                                              inspectAttachmentMutation.mutate({
-                                                recordId: rec.id,
-                                                attachmentId: att.id,
-                                              })
-                                            }
-                                          >
-                                            <FileSearch className="h-3.5 w-3.5 text-indigo-600" />
-                                            Inspect via Gmail
-                                          </Button>
-                                        ) : null}
-                                      </div>
-                                      {inspected ? (
-                                        <div className="mt-2 rounded-md bg-indigo-50/70 p-2 text-[11px] text-slate-700">
-                                          Format: <strong>{inspected.detected_format}</strong> ·
-                                          Readable:{" "}
-                                          <strong>{inspected.parser_readable ? "Yes" : "No"}</strong>
-                                          {inspected.password_hint
-                                            ? ` · Hint: ${inspected.password_hint}`
-                                            : ""}
-                                        </div>
-                                      ) : null}
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            ) : null}
-                          </div>
-                        ) : null}
-                      </div>
+                        record={rec}
+                        accounts={accounts}
+                        matchedAccount={matchedAcc}
+                        pickedAccountId={pickedAccId}
+                        onPickAccount={(accId) =>
+                          setPickedAccounts((prev) => ({ ...prev, [rec.id]: accId }))
+                        }
+                        defaultCurrency={currency}
+                        expanded={expandedRecordId === rec.id}
+                        onToggleExpand={() =>
+                          setExpandedRecordId((prev) => (prev === rec.id ? null : rec.id))
+                        }
+                        onQuickApprove={(accountId) =>
+                          quickApproveMutation.mutate({ rec, accountId })
+                        }
+                        onEdit={(accId) => openPromoteDrawer(rec, accId)}
+                        onIgnore={() => ignoreOneMutation.mutate(rec.id)}
+                        quickApproving={
+                          quickApproveMutation.isPending &&
+                          quickApproveMutation.variables?.rec.id === rec.id
+                        }
+                        ignoring={
+                          ignoreOneMutation.isPending && ignoreOneMutation.variables === rec.id
+                        }
+                        inspectedAttachments={inspectedAttachments}
+                        inspectingAttachment={inspectAttachmentMutation.isPending}
+                        onInspectAttachment={(attachmentId) =>
+                          inspectAttachmentMutation.mutate({ recordId: rec.id, attachmentId })
+                        }
+                      />
                     );
                   })}
+                  <div className="flex items-center justify-between border-t border-slate-100 pt-3 text-xs text-slate-500">
+                    <span className="tabular-nums">
+                      Showing {rawOffset + 1}&ndash;
+                      {Math.min(
+                        rawOffset + rawRecords.length,
+                        rawRecordsQuery.data?.total ?? rawOffset + rawRecords.length,
+                      )}{" "}
+                      of {rawRecordsQuery.data?.total ?? rawRecords.length}
+                    </span>
+                    <div className="flex gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={rawOffset === 0}
+                        onClick={() => setRawOffset((o) => Math.max(0, o - rawLimit))}
+                      >
+                        <ChevronLeft className="h-3.5 w-3.5" />
+                        Previous
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={
+                          rawOffset + rawRecords.length >= (rawRecordsQuery.data?.total ?? 0)
+                        }
+                        onClick={() => setRawOffset((o) => o + rawLimit)}
+                      >
+                        Next
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  </div>
                 </div>
               )}
             </CardContent>
@@ -1016,17 +1142,13 @@ export default function ReviewQueuePage() {
                     <CardTitle>Reconciliation Audit History</CardTitle>
                     <CardDescription>Confirmed, auto-confirmed, and rejected matches.</CardDescription>
                   </div>
-                  <Select
-                    className="w-44"
-                    value={historyFilter}
-                    onChange={(e) => setHistoryFilter(e.target.value as MatchStatus | "")}
-                  >
-                    <option value="">All Statuses</option>
-                    <option value="suggested">suggested</option>
-                    <option value="auto_confirmed">auto_confirmed</option>
-                    <option value="confirmed">confirmed</option>
-                    <option value="rejected">rejected</option>
-                  </Select>
+                  <div className="w-48">
+                    <Dropdown
+                      value={historyFilter}
+                      onChange={setHistoryFilter}
+                      options={MATCH_HISTORY_OPTIONS}
+                    />
+                  </div>
                 </div>
               </CardHeader>
               <CardContent>
@@ -1035,7 +1157,7 @@ export default function ReviewQueuePage() {
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
-                      <thead className="border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase">
+                      <thead className="border-b border-slate-200 text-[11px] font-semibold uppercase text-slate-500">
                         <tr>
                           <th className="py-2 pr-4">Rule</th>
                           <th className="py-2 pr-4">Status</th>
@@ -1074,7 +1196,7 @@ export default function ReviewQueuePage() {
       <SlideOver
         open={Boolean(promotingRecord)}
         onClose={() => setPromotingRecord(null)}
-        title="Promote Email to Canonical Ledger"
+        title="Edit & Approve Transaction"
         description={promotingRecord?.subject || "Confirm account, amount, and category before posting."}
         footer={
           <div className="flex justify-between gap-2">
@@ -1099,7 +1221,7 @@ export default function ReviewQueuePage() {
                 onClick={() => promoteSingleMutation.mutate()}
               >
                 <CheckCircle2 className="h-4 w-4" />
-                Promote to Ledger
+                Approve &amp; Post
               </Button>
             </div>
           </div>
@@ -1115,24 +1237,18 @@ export default function ReviewQueuePage() {
               <p className="mt-1 line-clamp-3 text-slate-500">{promotingRecord.snippet}</p>
             </div>
 
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <Label htmlFor="pr-acc">Destination Account</Label>
-              <Select
+              <Dropdown
                 id="pr-acc"
                 value={pAccountId}
-                onChange={(e) => setPAccountId(e.target.value)}
-              >
-                {accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name} ({a.account_type}
-                    {a.masked_number ? ` · ${a.masked_number}` : ""})
-                  </option>
-                ))}
-              </Select>
+                onChange={setPAccountId}
+                options={drawerAccountOptions}
+              />
             </div>
 
             <div className="grid grid-cols-3 gap-3">
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <Label htmlFor="pr-amt">Amount</Label>
                 <Input
                   id="pr-amt"
@@ -1142,35 +1258,28 @@ export default function ReviewQueuePage() {
                   onChange={(e) => setPAmount(e.target.value)}
                 />
               </div>
-              <div className="space-y-1">
-                <Label htmlFor="pr-dir">Direction</Label>
-                <Select
+              <div className="space-y-1.5">
+                <Label htmlFor="pr-dir">Flow</Label>
+                <Dropdown
                   id="pr-dir"
                   value={pDirection}
-                  onChange={(e) => setPDirection(e.target.value as TransactionDirection)}
-                >
-                  <option value="debit">debit</option>
-                  <option value="credit">credit</option>
-                </Select>
+                  onChange={setPDirection}
+                  options={DIRECTION_OPTIONS}
+                />
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <Label htmlFor="pr-kind">Kind</Label>
-                <Select
+                <Dropdown
                   id="pr-kind"
                   value={pKind}
-                  onChange={(e) => setPKind(e.target.value as TransactionKind)}
-                >
-                  <option value="expense">expense</option>
-                  <option value="income">income</option>
-                  <option value="refund">refund</option>
-                  <option value="transfer">transfer</option>
-                  <option value="card_payment">card_payment</option>
-                </Select>
+                  onChange={setPKind}
+                  options={KIND_OPTIONS}
+                />
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <Label htmlFor="pr-merch">Merchant</Label>
                 <Input
                   id="pr-merch"
@@ -1178,43 +1287,30 @@ export default function ReviewQueuePage() {
                   onChange={(e) => setPMerchant(e.target.value)}
                 />
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <Label htmlFor="pr-method">Payment Method</Label>
-                <Select
+                <Dropdown
                   id="pr-method"
                   value={pMethod}
-                  onChange={(e) => setPMethod(e.target.value as PaymentMethod)}
-                >
-                  <option value="upi">upi</option>
-                  <option value="credit_card">credit_card</option>
-                  <option value="debit_card">debit_card</option>
-                  <option value="net_banking">net_banking</option>
-                  <option value="bank_transfer">bank_transfer</option>
-                  <option value="auto_debit">auto_debit</option>
-                  <option value="cash">cash</option>
-                </Select>
+                  onChange={setPMethod}
+                  options={METHOD_OPTIONS}
+                />
               </div>
             </div>
 
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <Label htmlFor="pr-desc">Description</Label>
               <Input id="pr-desc" value={pDesc} onChange={(e) => setPDesc(e.target.value)} />
             </div>
 
-            <div className="space-y-1">
-              <Label htmlFor="pr-cat">Category (optional)</Label>
-              <Select
+            <div className="space-y-1.5">
+              <Label htmlFor="pr-cat">Category (Optional)</Label>
+              <Dropdown
                 id="pr-cat"
                 value={pCategory}
-                onChange={(e) => setPCategory(e.target.value)}
-              >
-                <option value="">Auto-categorize later</option>
-                {categories.map((c) => (
-                  <option key={c.name} value={c.name}>
-                    {c.name}
-                  </option>
-                ))}
-              </Select>
+                onChange={setPCategory}
+                options={categoryOptions}
+              />
             </div>
 
             <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-700">

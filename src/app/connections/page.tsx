@@ -61,7 +61,7 @@ function ConnectionsContent() {
   const [lookbackDays, setLookbackDays] = useState("90");
   const [maxMessages, setMaxMessages] = useState(50);
   const [autoProcess, setAutoProcess] = useState(true);
-  const [useLlmFallback, setUseLlmFallback] = useState(false);
+  const [useLlmFallback, setUseLlmFallback] = useState(true);
   const [fullSync, setFullSync] = useState(false);
   const [banner, setBanner] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
   const [verifyInfo, setVerifyInfo] = useState<GmailProfileVerifyResponse | null>(null);
@@ -505,6 +505,16 @@ function ConnectionsContent() {
                       />
                     </div>
 
+                    <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={useLlmFallback}
+                        onChange={(e) => setUseLlmFallback(e.target.checked)}
+                        className="rounded border-slate-300 text-indigo-600"
+                      />
+                      Filter promo junk &amp; enrich messy merchants via Groq AI
+                    </label>
+
                     <Button
                       className="w-full"
                       loading={backfillMutation.isPending}
@@ -548,16 +558,6 @@ function ConnectionsContent() {
                           className="rounded border-slate-300 text-emerald-600"
                         />
                         Auto-classify &amp; extract transaction candidates immediately
-                      </label>
-                      <label className="flex cursor-pointer items-center gap-2 text-slate-700">
-                        <input
-                          type="checkbox"
-                          checked={useLlmFallback}
-                          onChange={(e) => setUseLlmFallback(e.target.checked)}
-                          className="rounded border-slate-300 text-indigo-600"
-                        />
-                        Enable Groq LLM fallback when regex misses fields (recommended only for small
-                        batches)
                       </label>
                       <label className="flex cursor-pointer items-center gap-2 text-slate-700">
                         <input

@@ -79,7 +79,14 @@ import type {
   ScheduledSpendItem,
   ScheduledSpendListResponse,
   ScheduledSpendUpdateRequest,
+  SmartProcessResponse,
   StatementCreateResponse,
+  StatementFromAttachmentRequest,
+  StatementFromAttachmentResponse,
+  StatementImportCommitRequest,
+  StatementImportCommitResponse,
+  StatementImportPreviewRequest,
+  StatementImportPreviewResponse,
   StatementLineInput,
   StatementListResponse,
   StatementProcessingStatus,
@@ -709,6 +716,35 @@ export function retryFailedRawRecords(
   });
 }
 
+export function smartProcessRawRecords(options?: {
+  use_llm_fallback?: boolean;
+  limit?: number;
+}): Promise<SmartProcessResponse> {
+  return requestJson<SmartProcessResponse>("/ingestion/records/smart-process", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      limit: options?.limit ?? 100,
+      use_llm_fallback: options?.use_llm_fallback ?? true,
+    }),
+  });
+}
+
+export function ignoreRawRecord(recordId: string): Promise<RawRecordListResponse["items"][number]> {
+  return requestJson<RawRecordListResponse["items"][number]>(
+    `/ingestion/records/${encodeURIComponent(recordId)}/ignore`,
+    { method: "POST" },
+  );
+}
+
+export function ignoreRawRecordsBatch(recordIds: string[]): Promise<{ ignored_count: number }> {
+  return requestJson<{ ignored_count: number }>("/ingestion/records/ignore-batch", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ record_ids: recordIds }),
+  });
+}
+
 export function inspectRawAttachment(
   recordId: string,
   attachmentId: string,
@@ -836,12 +872,60 @@ export function uploadStatement(
   });
 }
 
+export function importStatementFromAttachment(
+  attachmentId: string,
+  payload: StatementFromAttachmentRequest,
+): Promise<StatementFromAttachmentResponse> {
+  return requestJson<StatementFromAttachmentResponse>(
+    `/statements/from-email-attachment/${encodeURIComponent(attachmentId)}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
 export function reconcileStatement(
   statementId: string,
 ): Promise<StatementReconciliationResponse> {
   return requestJson<StatementReconciliationResponse>(
     `/statements/${encodeURIComponent(statementId)}/reconcile`,
   );
+}
+
+export function previewStatementImport(
+  payload: StatementImportPreviewRequest,
+): Promise<StatementImportPreviewResponse> {
+  return requestJson<StatementImportPreviewResponse>("/statements/import/preview", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function previewAttachmentStatementImport(
+  attachmentId: string,
+  payload?: { account_id?: string | null; password?: string | null; use_llm?: boolean },
+): Promise<StatementImportPreviewResponse> {
+  return requestJson<StatementImportPreviewResponse>(
+    `/statements/import/preview-attachment/${encodeURIComponent(attachmentId)}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload ?? { use_llm: true }),
+    },
+  );
+}
+
+export function commitStatementImport(
+  payload: StatementImportCommitRequest,
+): Promise<StatementImportCommitResponse> {
+  return requestJson<StatementImportCommitResponse>("/statements/import/commit", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
 }
 
 export function reconcileStatementLines(
@@ -1105,9 +1189,10 @@ export function normalizeRawRecordPreview(
 export function promoteRawRecordToTransaction(
   rawRecordId: string,
   payload: RawRecordTransactionCreateRequest,
+  autoCategorize = true,
 ): Promise<TransactionCreateResponse> {
   return requestJson<TransactionCreateResponse>(
-    `/transactions/from-raw-record/${encodeURIComponent(rawRecordId)}`,
+    `/transactions/from-raw-record/${encodeURIComponent(rawRecordId)}?auto_categorize=${autoCategorize}`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1161,4 +1246,40 @@ export function ingestEmailAttachment(
       body: JSON.stringify(payload),
     },
   );
+}
+
+export async function openEmailAttachmentInTab(
+  attachmentId: string,
+  password?: string | null,
+): Promise<void> {
+  const url = `${API_ROOT}/documents/email-attachments/${encodeURIComponent(attachmentId)}/view`;
+  const token = getStoredAccessToken();
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  const response = await fetch(url, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ password: password?.trim() || null }),
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    let message = `Could not open PDF (${response.status}).`;
+    try {
+      const errBody = (await response.json()) as { error?: { message?: string } };
+      if (errBody?.error?.message) {
+        message = errBody.error.message;
+      }
+    } catch {
+      // Ignore parse error on non-JSON failure.
+    }
+    throw new ApiClientError(message, { status: response.status, code: "attachment_open_failed" });
+  }
+  const blob = await response.blob();
+  const blobUrl = window.URL.createObjectURL(blob);
+  window.open(blobUrl, "_blank", "noopener,noreferrer");
+  window.setTimeout(() => window.URL.revokeObjectURL(blobUrl), 60_000);
 }

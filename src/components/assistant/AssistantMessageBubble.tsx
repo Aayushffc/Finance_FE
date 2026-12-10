@@ -19,6 +19,7 @@ import type { ConversationMessageItem } from "@/types/api";
 
 interface AssistantMessageBubbleProps {
   msg: ConversationMessageItem;
+  isLatest?: boolean;
   onClarificationClick: (q: string) => void;
 }
 
@@ -37,6 +38,7 @@ function intentTone(intent: string | null): "emerald" | "indigo" | "amber" | "ne
 
 export function AssistantMessageBubble({
   msg,
+  isLatest = false,
   onClarificationClick,
 }: AssistantMessageBubbleProps) {
   const [showTrace, setShowTrace] = useState(false);
@@ -112,7 +114,11 @@ export function AssistantMessageBubble({
 
         <MarkdownContent content={msg.content} />
 
-        {msg.needs_clarification && msg.clarification_questions.length > 0 ? (
+        {isLatest &&
+        msg.needs_clarification &&
+        msg.clarification_questions.length > 0 &&
+        (msg.clarification_questions.length > 1 ||
+          msg.clarification_questions[0].trim() !== msg.content.trim()) ? (
           <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs">
             <p className="font-semibold text-amber-900">Quick clarification options:</p>
             <div className="mt-2 flex flex-wrap gap-1.5">

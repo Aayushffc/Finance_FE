@@ -145,6 +145,12 @@ export default function AssistantPage() {
         queryKey: ["assistant-conversation-detail", res.conversation_id],
       });
       void queryClient.invalidateQueries({ queryKey: ["ai-metrics"] });
+      if (res.agent_response.used_tools.includes("record_transaction")) {
+        void queryClient.invalidateQueries({ queryKey: ["transactions"] });
+        void queryClient.invalidateQueries({ queryKey: ["accounts-list"] });
+        void queryClient.invalidateQueries({ queryKey: ["accounts-summary"] });
+        void queryClient.invalidateQueries({ queryKey: ["dashboard-overview"] });
+      }
     },
     onError: (err) => {
       setBanner({
@@ -393,10 +399,11 @@ export default function AssistantPage() {
                   ) : activeConvQuery.isLoading ? (
                     <LoadingSkeleton className="h-64 w-full" />
                   ) : (
-                    activeMessages.map((msg) => (
+                    activeMessages.map((msg, idx) => (
                       <AssistantMessageBubble
                         key={msg.id}
                         msg={msg}
+                        isLatest={idx === activeMessages.length - 1}
                         onClarificationClick={(q) => submitQuestion(q)}
                       />
                     ))

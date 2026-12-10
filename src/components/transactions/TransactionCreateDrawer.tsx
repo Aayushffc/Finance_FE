@@ -84,6 +84,7 @@ export function TransactionCreateDrawer({
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("upi");
   const [category, setCategory] = useState("");
   const [status, setStatus] = useState<TransactionStatus>("posted");
+  const [adjustBalance, setAdjustBalance] = useState(true);
   const [normPreview, setNormPreview] = useState<NormalizedTransactionResult | null>(null);
 
   const selectedAccountId = accountId || accounts[0]?.id || "";
@@ -130,6 +131,7 @@ export function TransactionCreateDrawer({
         category: category || null,
         payment_method: paymentMethod,
         status,
+        adjust_account_balance: adjustBalance,
       }),
     onSuccess: (res) => {
       setAmount("");
@@ -283,6 +285,16 @@ export function TransactionCreateDrawer({
               options={categoryOptions}
             />
           </div>
+
+          <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+            <input
+              type="checkbox"
+              checked={adjustBalance}
+              onChange={(e) => setAdjustBalance(e.target.checked)}
+              className="rounded border-slate-300 text-emerald-600"
+            />
+            Update linked account balance automatically
+          </label>
 
           {normPreview ? (
             <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3 text-xs">

@@ -4,6 +4,8 @@ import { useState, type ChangeEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BookOpen,
+  ChevronLeft,
+  ChevronRight,
   Cpu,
   FileText,
   Mail,
@@ -100,6 +102,8 @@ export default function DocumentsPage() {
   // Library filters & inspection
   const [typeFilter, setTypeFilter] = useState<FinancialDocumentType | "">("");
   const [statusFilter, setStatusFilter] = useState<DocumentIndexingStatus | "">("");
+  const [docOffset, setDocOffset] = useState(0);
+  const docLimit = 20;
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
 
   // PDF Ingest state
@@ -131,12 +135,13 @@ export default function DocumentsPage() {
   });
 
   const documentsQuery = useQuery({
-    queryKey: ["documents-list", user?.id, typeFilter, statusFilter],
+    queryKey: ["documents-list", user?.id, typeFilter, statusFilter, docOffset],
     queryFn: () =>
       listDocuments({
         document_type: typeFilter || undefined,
         indexing_status: statusFilter || undefined,
-        limit: 50,
+        limit: docLimit,
+        offset: docOffset,
       }),
   });
 
@@ -754,7 +759,10 @@ export default function DocumentsPage() {
                   <Select
                     className="w-40"
                     value={typeFilter}
-                    onChange={(e) => setTypeFilter(e.target.value as FinancialDocumentType | "")}
+                    onChange={(e) => {
+                      setTypeFilter(e.target.value as FinancialDocumentType | "");
+                      setDocOffset(0);
+                    }}
                   >
                     <option value="">All Types</option>
                     {DOC_TYPES.map((t) => (
@@ -766,7 +774,10 @@ export default function DocumentsPage() {
                   <Select
                     className="w-36"
                     value={statusFilter}
-                    onChange={(e) => setStatusFilter(e.target.value as DocumentIndexingStatus | "")}
+                    onChange={(e) => {
+                      setStatusFilter(e.target.value as DocumentIndexingStatus | "");
+                      setDocOffset(0);
+                    }}
                   >
                     <option value="">All Status</option>
                     <option value="embedded">embedded</option>
@@ -837,6 +848,38 @@ export default function DocumentsPage() {
                       </div>
                     );
                   })}
+                  <div className="flex items-center justify-between border-t border-slate-100 pt-3 text-xs text-slate-500">
+                    <span className="tabular-nums">
+                      Showing {docOffset + 1}&ndash;
+                      {Math.min(
+                        docOffset + documents.length,
+                        documentsQuery.data?.total ?? docOffset + documents.length,
+                      )}{" "}
+                      of {documentsQuery.data?.total ?? documents.length}
+                    </span>
+                    <div className="flex gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={docOffset === 0}
+                        onClick={() => setDocOffset((o) => Math.max(0, o - docLimit))}
+                      >
+                        <ChevronLeft className="h-3.5 w-3.5" />
+                        Previous
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={
+                          docOffset + documents.length >= (documentsQuery.data?.total ?? 0)
+                        }
+                        onClick={() => setDocOffset((o) => o + docLimit)}
+                      >
+                        Next
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  </div>
                 </div>
               )}
             </CardContent>

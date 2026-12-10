@@ -364,6 +364,7 @@ export interface TransactionCreateRequest {
   payment_method: PaymentMethod;
   status?: TransactionStatus;
   notes?: string | null;
+  adjust_account_balance?: boolean | null;
 }
 
 export interface TransactionUpdateRequest {
@@ -381,6 +382,7 @@ export interface TransactionUpdateRequest {
   payment_method?: PaymentMethod;
   status?: TransactionStatus;
   notes?: string | null;
+  adjust_account_balance?: boolean | null;
 }
 
 export interface TransactionCreateResponse {
@@ -956,6 +958,171 @@ export interface StatementReconcileLinesResponse {
   balance_reconciliation: StatementReconciliationResponse;
 }
 
+export interface StatementDetectedAccount {
+  matched_account_id: string | null;
+  matched_account_name: string | null;
+  action: "use_existing" | "create_new" | string;
+  suggested_name: string;
+  account_type: AccountType;
+  institution: string | null;
+  masked_number: string | null;
+  last_four_digits: string | null;
+  currency: string;
+  credit_limit: string | null;
+  current_balance: string | null;
+}
+
+export interface StatementValidationSummary {
+  status: "balanced" | "discrepancy" | "unverified" | string;
+  opening_balance: string | null;
+  closing_balance: string | null;
+  computed_closing_balance: string | null;
+  discrepancy: string | null;
+  total_debits: string;
+  total_credits: string;
+  line_count: number;
+  running_balance_mismatches: number;
+  already_imported_lines: number;
+  matched_gmail_lines: number;
+  new_lines: number;
+  warnings: string[];
+}
+
+export interface StatementPreviewLine {
+  row_index: number;
+  occurred_at: string;
+  description: string;
+  cleaned_description: string;
+  merchant_name: string | null;
+  amount: string;
+  currency: string;
+  direction: TransactionDirection;
+  kind: TransactionKind;
+  payment_method: PaymentMethod;
+  category: string | null;
+  subcategory: string | null;
+  reference_number: string | null;
+  balance: string | null;
+  external_ref: string;
+  reconcile_status: "new" | "matched_email" | "already_imported" | string;
+  matched_transaction_id: string | null;
+  matched_transaction_merchant: string | null;
+  matched_transaction_description: string | null;
+  include: boolean;
+}
+
+export interface StatementImportPreviewRequest {
+  file_name: string;
+  content_base64: string;
+  account_id?: string | null;
+  password?: string | null;
+  use_llm?: boolean;
+}
+
+export interface StatementImportPreviewResponse {
+  status: "ready" | "password_required" | "duplicate_file" | string;
+  is_password_protected: boolean;
+  invalid_password: boolean;
+  error_message: string | null;
+  file_name: string;
+  file_format: string;
+  file_hash: string;
+  parsed_by: string;
+  page_count: number | null;
+  duplicate_statement_id: string | null;
+  email_attachment_id: string | null;
+  statement_type: StatementType;
+  statement_period_start: string | null;
+  statement_period_end: string | null;
+  due_date: string | null;
+  minimum_due: string | null;
+  detected_account: StatementDetectedAccount | null;
+  validation: StatementValidationSummary | null;
+  lines: StatementPreviewLine[];
+}
+
+export interface StatementImportCommitLine {
+  row_index: number;
+  occurred_at: string;
+  description: string;
+  cleaned_description?: string | null;
+  merchant_name?: string | null;
+  amount: string | number;
+  currency?: string;
+  direction: TransactionDirection;
+  kind: TransactionKind;
+  payment_method: PaymentMethod;
+  category?: string | null;
+  subcategory?: string | null;
+  reference_number?: string | null;
+  external_ref: string;
+  matched_transaction_id?: string | null;
+  include: boolean;
+}
+
+export interface StatementImportCommitRequest {
+  file_name: string;
+  content_base64?: string | null;
+  file_hash?: string | null;
+  email_attachment_id?: string | null;
+  account_id?: string | null;
+  create_account?: boolean;
+  account_name?: string | null;
+  account_type?: AccountType;
+  institution?: string | null;
+  masked_number?: string | null;
+  last_four_digits?: string | null;
+  currency?: string;
+  credit_limit?: string | number | null;
+  statement_type?: StatementType;
+  statement_period_start?: string | null;
+  statement_period_end?: string | null;
+  opening_balance?: string | number | null;
+  closing_balance?: string | number | null;
+  total_debits?: string | number | null;
+  total_credits?: string | number | null;
+  due_date?: string | null;
+  minimum_due?: string | number | null;
+  update_account_balance?: boolean;
+  index_rag?: boolean;
+  password?: string | null;
+  lines: StatementImportCommitLine[];
+}
+
+export interface StatementImportCommitResponse {
+  statement: StatementItem;
+  account_id: string;
+  account_created: boolean;
+  account_updated: boolean;
+  created_transactions: number;
+  matched_email_transactions: number;
+  skipped_already_imported: number;
+  rag_document_id: string | null;
+  embedded_chunks: number;
+}
+
+export interface StatementImportJobQueuedResponse {
+  job_id: string;
+  status: string;
+  action: string;
+  created_at: string;
+}
+
+export interface StatementImportJobStatusResponse {
+  job_id: string;
+  status: "pending" | "running" | "completed" | "partial_success" | "failed" | string;
+  action: string | null;
+  messages_discovered: number;
+  messages_processed: number;
+  messages_skipped: number;
+  error_code: string | null;
+  error_message: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  preview_result: StatementImportPreviewResponse | null;
+  commit_result: StatementImportCommitResponse | null;
+}
+
 export type RecurrenceFrequency = "one_time" | "weekly" | "monthly" | "quarterly" | "yearly";
 export type RecurringPatternKind = "subscription" | "rent" | "salary" | "emi" | "utility" | "other";
 
@@ -1514,4 +1681,27 @@ export interface EmailAttachmentIngestRequest {
   account_id?: string | null;
   document_type?: FinancialDocumentType | null;
   auto_index?: boolean;
+}
+
+export interface SmartProcessResponse {
+  classified_count: number;
+  extracted_count: number;
+  ignored_count: number;
+  failed_count: number;
+  items: RawFinancialRecordDetail[];
+}
+
+export interface StatementFromAttachmentRequest {
+  account_id: string;
+  password?: string | null;
+  auto_index_rag?: boolean;
+  use_llm?: boolean;
+}
+
+export interface StatementFromAttachmentResponse {
+  statement: StatementItem;
+  duplicate_detected: boolean;
+  parsed_by: string;
+  rag_document_id: string | null;
+  embedded_chunks: number;
 }
