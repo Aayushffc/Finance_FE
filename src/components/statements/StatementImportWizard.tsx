@@ -264,7 +264,8 @@ export function StatementImportWizard({
       if (st === "completed" || st === "partial_success" || st === "failed") {
         return false;
       }
-      return 2000;
+      // Pending jobs need less frequent polling; running jobs remain responsive.
+      return st === "pending" ? 6000 : 2500;
     },
   });
 
@@ -514,6 +515,10 @@ export function StatementImportWizard({
   const includedCount = lines.filter((l) => l.include).length;
   const pageLines = filteredLines.slice(lineOffset, lineOffset + lineLimit);
   const stmtCurrency = preview?.detected_account?.currency || defaultCurrency;
+  const waitingForWorker =
+    jobPollQuery.data?.status === "pending" &&
+    activeJobStartedAt !== null &&
+    Date.now() - activeJobStartedAt > 30_000;
 
   return (
     <div className="space-y-5">
@@ -527,11 +532,21 @@ export function StatementImportWizard({
             <div>
               <p className="font-semibold">
                 {activeJobKind === "commit" ? "Importing your statement" : "Reading your statement"}{" "}
-                (In progress)
+                ({jobPollQuery.data?.status === "pending" ? "Queued" : "In progress"})
               </p>
               <p className="text-[11px] text-indigo-700">
                 You can switch pages. We will update your accounts and transactions when it finishes.
               </p>
+              {waitingForWorker ? (
+                <p className="mt-1 text-[11px] font-medium text-amber-800">
+                  This job is still queued because the background worker has not picked it up yet. Check that the backend worker is running and can connect to the database.
+                </p>
+              ) : null}
+              {jobPollQuery.isError ? (
+                <p className="mt-1 text-[11px] font-medium text-amber-800">
+                  We can’t check the job status right now. It may still be processing; check your connection and try again shortly.
+                </p>
+              ) : null}
             </div>
           </div>
           <Button

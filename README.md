@@ -1,54 +1,68 @@
-# FinSight AI — Frontend (`Finance_FE`)
+# FinSight AI frontend
 
-Next.js App Router + TypeScript test console for the FinSight FastAPI backend (`d:\FDE_Training\Financial`).
+`Finance_FE` is the Next.js App Router and TypeScript web application for the FinSight API in `Financial/`.
 
-## Setup
+## Local development
 
-1. Install dependencies:
+Requirements: Node.js/npm and a running backend/PostgreSQL database. Configure the API base URL in `.env.local` (copy from `.env.example`):
 
-   ```bash
-   npm install
-   ```
+```dotenv
+NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000
+NEXT_PUBLIC_API_V1_PREFIX=/api/v1
+NEXT_PUBLIC_APP_NAME="FinSight AI"
+```
 
-2. Ensure `.env.local` points to your FastAPI backend (already prefilled):
+Start the backend from `Financial/` in separate terminals:
 
-   ```env
-   NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000
-   NEXT_PUBLIC_API_V1_PREFIX=/api/v1
-   NEXT_PUBLIC_APP_NAME="FinSight AI"
-   ```
+```powershell
+uv sync
+uv run alembic upgrade head
+uv run dev
+```
 
-3. Start the backend (`d:\FDE_Training\Financial`):
+Start its durable worker too; statement previews/imports and queued Gmail backfills depend on it:
 
-   ```powershell
-   uv run dev
-   ```
+```powershell
+uv run finance worker
+```
 
-4. Start the frontend (`d:\FDE_Training\Finance_FE`):
+Then, from `Finance_FE/`:
 
-   ```powershell
-   npm run dev
-   ```
+```powershell
+npm install
+npm run dev
+```
 
-5. Open `http://127.0.0.1:3000`.
+Open `http://127.0.0.1:3000`. The API is `http://127.0.0.1:8000`; OpenAPI/Swagger is at `/docs`. The root [`README.md`](../README.md) gives a combined startup sequence.
+
+## Scripts
+
+| Command | Purpose |
+|---|---|
+| `npm run dev` | Start Next.js on `127.0.0.1:3000` |
+| `npm run typecheck` | Run TypeScript without emitting files |
+| `npm run build` | Create a production Next.js build |
+| `npm start` | Serve the production build locally |
+
+## Frontend documentation
+
+- [User guide](docs/USER_GUIDE.md) — dashboard, assistant, transactions, accounts, statements, connections, review queue, recurring, and documents.
+- [Frontend architecture](docs/FRONTEND_ARCHITECTURE.md) — auth, API client, React Query, background jobs, route map, and implementation conventions.
+- [Documentation index](docs/README.md).
+- [Backend documentation](../Financial/docs/README.md) — API, data model, AI, RAG, ingestion, and statement import details.
 
 ## Deploy on Vercel
 
-1. Push this repository to GitHub and import it into Vercel. Vercel detects the
-   Next.js app automatically; keep the root directory at the repository root
-   and use the default install, build, and output settings.
-2. In the Vercel project's **Settings → Environment Variables**, add:
+Deploy this frontend separately from the FastAPI backend. Select `Finance_FE` as the Vercel project root directory. Set these public environment variables for each Vercel environment:
 
-   | Name | Value |
-   | --- | --- |
-   | `NEXT_PUBLIC_API_BASE_URL` | `https://financial-5s1h.onrender.com` |
-   | `NEXT_PUBLIC_API_V1_PREFIX` | `/api/v1` |
+| Name | Example |
+|---|---|
+| `NEXT_PUBLIC_API_BASE_URL` | `https://<your-api-domain>` |
+| `NEXT_PUBLIC_API_V1_PREFIX` | `/api/v1` |
+| `NEXT_PUBLIC_APP_NAME` | `FinSight AI` |
 
-   These `NEXT_PUBLIC_` values are included in the browser bundle, so do not put
-   secrets in them. Set them for each Vercel environment you use and redeploy
-   after changing them.
-3. Configure the backend API's `CORS_ORIGINS` as
-   `["https://finance-fe-seven.vercel.app"]` and `FRONTEND_URL` as
-   `https://finance-fe-seven.vercel.app` for OAuth redirects back to the UI. Do not
-   use the API or worker URL for either setting. The frontend deployment does not
-   deploy the FastAPI backend; the backend must be hosted and reachable separately.
+The `NEXT_PUBLIC_` prefix means a value is included in browser code; never put secrets there. Redeploy after changing them. Configure the backend's `CORS_ORIGINS` with the exact frontend origin and set `FRONTEND_URL` for OAuth redirects. Google OAuth callback URLs belong to the backend domain, not Vercel. The worker is a separate backend process/service and must be deployed separately from the frontend.
+
+## Data and browser storage
+
+The API is the source of truth. The browser stores the JWT in localStorage and uses it as a bearer token. Statement drafts are scoped by signed-in user; draft metadata is kept in localStorage and selected upload bytes in IndexedDB to resume background jobs. Cancel/import clears the draft. On shared devices, sign out and clear browser data.
