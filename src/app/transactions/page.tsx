@@ -139,6 +139,7 @@ export default function TransactionsPage() {
     void queryClient.invalidateQueries({ queryKey: ["dashboard-overview"] });
     void queryClient.invalidateQueries({ queryKey: ["accounts-summary"] });
     void queryClient.invalidateQueries({ queryKey: ["accounts-list"] });
+    void queryClient.invalidateQueries({ queryKey: ["categories-taxonomy"] });
     if (invalidateMerchants) {
       void queryClient.invalidateQueries({ queryKey: ["merchants"] });
     }
@@ -226,19 +227,28 @@ export default function TransactionsPage() {
 
   return (
     <AppShell
-      title="Transactions & Intelligence"
-      subtitle="Canonical ledger with provenance tracking, normalization, merchant aliases, and categorization."
+      title="Transactions"
+      subtitle="Review your ledger, merchants, and spending categories."
       actions={
         <div className="flex flex-wrap gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            loading={batchCategorizeMutation.isPending}
-            onClick={() => batchCategorizeMutation.mutate()}
-          >
-            <Sparkles className="h-4 w-4 text-indigo-600" />
-            Batch Categorize
-          </Button>
+          {activeTab === "ledger" ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                title="Categorizes up to 100 uncategorized transactions without replacing existing categories."
+                loading={batchCategorizeMutation.isPending}
+                disabled={(taxonomyQuery.data?.uncategorized_transaction_count ?? 0) === 0}
+                onClick={() => batchCategorizeMutation.mutate()}
+              >
+                <Sparkles className="h-4 w-4 text-indigo-600" />
+                Auto-categorize
+              </Button>
+              <span className="text-[11px] text-slate-500">
+                {taxonomyQuery.data?.uncategorized_transaction_count ?? "…"} uncategorized · up to 100 per run
+              </span>
+            </div>
+          ) : null}
           <Button
             size="sm"
             onClick={() => {
@@ -256,9 +266,9 @@ export default function TransactionsPage() {
         {/* Tabs */}
         <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
           {[
-            { id: "ledger" as const, label: "Ledger & Provenance", icon: Layers },
-            { id: "merchants" as const, label: "Merchants & Aliases", icon: Store },
-            { id: "categories" as const, label: "Categories & Rules", icon: Tags },
+            { id: "ledger" as const, label: "Ledger", icon: Layers },
+            { id: "merchants" as const, label: "Merchants", icon: Store },
+            { id: "categories" as const, label: "Categories", icon: Tags },
           ].map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -319,7 +329,7 @@ export default function TransactionsPage() {
                 </p>
               </div>
               <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
-                <p className="text-[11px] font-medium text-slate-500">Uncategorized on Page</p>
+                <p className="text-[11px] font-medium text-slate-500">Uncategorized on this page</p>
                 <p className="mt-0.5 text-lg font-bold tabular-nums text-amber-600">
                   {pageStats.uncategorized}
                 </p>

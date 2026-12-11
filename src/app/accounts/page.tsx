@@ -173,7 +173,7 @@ export default function AccountsPage() {
 
   return (
     <AppShell
-      title="Accounts, Cards & Transfers"
+      title="Accounts"
       subtitle="Keep liquid bank & cash balances separate from credit card debt and settle bills cleanly."
       actions={
         <div className="flex flex-wrap gap-2">

@@ -41,12 +41,14 @@ Next.js App Router + TypeScript test console for the FinSight FastAPI backend (`
 
    | Name | Value |
    | --- | --- |
-   | `NEXT_PUBLIC_API_BASE_URL` | The public HTTPS origin of your deployed FastAPI backend, without a trailing slash |
+   | `NEXT_PUBLIC_API_BASE_URL` | `https://financial-5s1h.onrender.com` |
    | `NEXT_PUBLIC_API_V1_PREFIX` | `/api/v1` |
 
    These `NEXT_PUBLIC_` values are included in the browser bundle, so do not put
    secrets in them. Set them for each Vercel environment you use and redeploy
    after changing them.
-3. Configure the backend to allow requests from your Vercel deployment's
-   origin. The frontend deployment does not deploy the FastAPI backend; the
-   backend must be hosted and reachable separately.
+3. Configure the backend API's `CORS_ORIGINS` as
+   `["https://finance-fe-seven.vercel.app"]` and `FRONTEND_URL` as
+   `https://finance-fe-seven.vercel.app` for OAuth redirects back to the UI. Do not
+   use the API or worker URL for either setting. The frontend deployment does not
+   deploy the FastAPI backend; the backend must be hosted and reachable separately.

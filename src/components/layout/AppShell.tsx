@@ -3,12 +3,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeftRight,
   Bot,
   CalendarClock,
-  CheckCircle2,
   ClipboardCheck,
   CreditCard,
   FileText,
@@ -17,7 +15,6 @@ import {
   Link2,
   LogOut,
   Menu,
-  RefreshCw,
   Settings,
   Sparkles,
   X,
@@ -25,8 +22,7 @@ import {
 
 import { useAuth } from "@/components/providers/AppProviders";
 import { LoadingSkeleton } from "@/components/ui/state-views";
-import { listConnections } from "@/lib/api";
-import { cn, formatRelativeTime } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 
 interface NavItem {
   label: string;
@@ -51,8 +47,8 @@ const NAV_GROUPS: NavGroup[] = [
     heading: "FINANCES",
     items: [
       { label: "Transactions", href: "/transactions", icon: ArrowLeftRight },
-      { label: "Accounts & Cards", href: "/accounts", icon: CreditCard },
-      { label: "Recurring & Cashflow", href: "/recurring", icon: CalendarClock },
+      { label: "Accounts", href: "/accounts", icon: CreditCard },
+      { label: "Recurring", href: "/recurring", icon: CalendarClock },
       { label: "Statements", href: "/statements", icon: Landmark },
     ],
   },
@@ -66,7 +62,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     heading: "ACCOUNT",
     items: [
-      { label: "Connections & Sync", href: "/connections", icon: Link2 },
+      { label: "Connections", href: "/connections", icon: Link2 },
       { label: "Settings", href: "/settings", icon: Settings },
     ],
   },
@@ -94,12 +90,6 @@ export function AppShell({
     }
   }, [isLoading, isAuthenticated, router]);
 
-  const connectionsQuery = useQuery({
-    queryKey: ["connections", user?.id],
-    queryFn: () => listConnections("gmail"),
-    enabled: isAuthenticated,
-  });
-
   if (isLoading || !isAuthenticated) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#eef2f6] px-4">
@@ -119,8 +109,6 @@ export function AppShell({
       </div>
     );
   }
-
-  const activeGmail = connectionsQuery.data?.items.find((c) => c.status === "active");
 
   async function handleSignOut() {
     await logout();
@@ -231,8 +219,8 @@ export function AppShell({
 
       {/* Main Column */}
       <div className="flex min-w-0 flex-col">
-        <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur-xs">
-          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
+        <header className="border-b border-slate-200/90 bg-white">
+          <div className="mx-auto flex max-w-7xl items-center gap-3 px-4 py-4 sm:px-6">
             <div className="flex min-w-0 items-center gap-3">
               <button
                 aria-label="Open navigation"
@@ -251,34 +239,13 @@ export function AppShell({
               </div>
             </div>
 
-            <div className="flex shrink-0 flex-wrap items-center gap-2">
-              <Link
-                href="/connections"
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition",
-                  activeGmail
-                    ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/70"
-                    : "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100/70",
-                )}
-              >
-                {activeGmail ? (
-                  <>
-                    <CheckCircle2 className="h-3 w-3" />
-                    Gmail {formatRelativeTime(activeGmail.last_synced_at)}
-                  </>
-                ) : (
-                  <>
-                    <RefreshCw className="h-3 w-3" />
-                    Connect Gmail
-                  </>
-                )}
-              </Link>
-              {actions}
-            </div>
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">{children}</main>
+        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
+          {actions ? <div className="mb-5 flex flex-wrap items-center gap-2">{actions}</div> : null}
+          {children}
+        </main>
       </div>
     </div>
   );

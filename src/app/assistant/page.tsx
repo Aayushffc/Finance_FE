@@ -44,6 +44,14 @@ import type { AgentEvalReportResponse, ToolInvocationResult } from "@/types/api"
 
 type AssistantView = "chat" | "observability";
 
+function conversationTitle(conv: { title: string; context_summary: Record<string, unknown> }): string {
+  if (conv.title !== "Financial Assistant Chat") return conv.title;
+  const firstQuestion = conv.context_summary.last_question;
+  if (typeof firstQuestion !== "string" || !firstQuestion.trim()) return "New chat";
+  const compact = firstQuestion.replace(/\s+/g, " ").trim();
+  return compact.length <= 72 ? compact : `${compact.slice(0, 69).trimEnd()}...`;
+}
+
 const STARTER_PROMPTS = [
   "What is my total liquid balance vs credit card debt right now?",
   "How much did I spend this month by category and top merchants?",
@@ -318,7 +326,7 @@ export default function AssistantPage() {
                           }`}
                         >
                           <div className="min-w-0">
-                            <p className="truncate font-semibold text-slate-900">{conv.title}</p>
+                            <p className="truncate font-semibold text-slate-900">{conversationTitle(conv)}</p>
                             <p className="mt-0.5 text-[11px] text-slate-500">
                               {formatRelativeTime(conv.last_message_at ?? conv.created_at)}
                               {conv.is_archived ? " · archived" : ""}
@@ -351,7 +359,7 @@ export default function AssistantPage() {
                   <div>
                     <CardTitle className="flex items-center gap-2 text-base">
                       <Sparkles className="h-4 w-4 text-emerald-600" />
-                      {activeConvQuery.data?.title ?? "New FinSight Session"}
+                      {activeConvQuery.data ? conversationTitle(activeConvQuery.data) : "New chat"}
                     </CardTitle>
                     <CardDescription className="text-xs">
                       Computed via read-only SQL tools &amp; hybrid pgvector RAG with GFM tables and
@@ -683,6 +691,11 @@ export default function AssistantPage() {
                                 <p className="text-[11px] text-slate-500">
                                   {c.actual_intent} · {c.actual_tools.join(", ") || "no tools"}
                                 </p>
+                                {c.failure_reasons.length ? (
+                                  <p className="mt-1 line-clamp-2 text-[11px] text-rose-700" title={c.failure_reasons.join(" ")}>
+                                    {c.failure_reasons.join(" ")}
+                                  </p>
+                                ) : null}
                               </div>
                               <Badge tone={c.passed ? "emerald" : "rose"}>
                                 {c.passed ? "PASS" : "FAIL"}

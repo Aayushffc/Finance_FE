@@ -11,11 +11,9 @@ import {
   Bot,
   CalendarClock,
   CheckCircle2,
-  ClipboardCheck,
   CreditCard,
   FileText,
   Landmark,
-  Link2,
   Plus,
   Sparkles,
   TrendingDown,
@@ -96,20 +94,6 @@ export default function DashboardPage() {
     <AppShell
       title="Financial Overview"
       subtitle="Live balances, monthly cashflow, spending breakdown, and recurring obligations."
-      actions={
-        <div className="flex items-center gap-2">
-          <Button size="sm" variant="outline" onClick={() => setCreateOpen(true)}>
-            <Plus className="h-3.5 w-3.5" />
-            Add Transaction
-          </Button>
-          <Link href="/statements">
-            <Button size="sm" variant="primary">
-              <UploadCloud className="h-3.5 w-3.5" />
-              Import Statement
-            </Button>
-          </Link>
-        </div>
-      }
     >
       <div className="space-y-6">
         {banner ? (
@@ -137,22 +121,14 @@ export default function DashboardPage() {
                 Ask FinSight AI
               </Button>
             </Link>
-            <Link href="/connections">
+            <Button size="sm" variant="outline" onClick={() => setCreateOpen(true)}>
+              <Plus className="h-3.5 w-3.5" />
+              Add transaction
+            </Button>
+            <Link href="/statements">
               <Button size="sm" variant="outline">
-                <Link2 className="h-3.5 w-3.5" />
-                Sync Gmail
-              </Button>
-            </Link>
-            <Link href="/review-queue">
-              <Button size="sm" variant="outline">
-                <ClipboardCheck className="h-3.5 w-3.5" />
-                Review Queue
-              </Button>
-            </Link>
-            <Link href="/accounts">
-              <Button size="sm" variant="outline">
-                <Landmark className="h-3.5 w-3.5" />
-                Accounts
+                <UploadCloud className="h-3.5 w-3.5" />
+                Import statement
               </Button>
             </Link>
           </div>

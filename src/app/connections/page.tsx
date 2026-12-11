@@ -263,7 +263,7 @@ function ConnectionsContent() {
 
   return (
     <AppShell
-      title="Connections & Sync"
+      title="Connections"
       subtitle="Connect Gmail read-only via OAuth, queue background backfills, and monitor ingestion jobs."
       actions={
         <div className="flex flex-wrap gap-2">

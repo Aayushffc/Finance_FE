@@ -423,10 +423,12 @@ export interface CategoryDefinition {
   name: string;
   description: string;
   subcategories: string[];
+  transaction_count: number;
 }
 
 export interface CategoryTaxonomyResponse {
   categories: CategoryDefinition[];
+  uncategorized_transaction_count: number;
 }
 
 export interface TransactionCategorizeRequest {
@@ -1097,6 +1099,7 @@ export interface StatementImportCommitResponse {
   created_transactions: number;
   matched_email_transactions: number;
   skipped_already_imported: number;
+  removed_assistant_transactions: number;
   rag_document_id: string | null;
   embedded_chunks: number;
 }

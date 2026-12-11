@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CheckCircle2,
@@ -191,20 +190,6 @@ export default function StatementsPage() {
     <AppShell
       title="Statements"
       subtitle="Upload bank or credit card CSV/PDF statements as your primary source of truth — auto-detect accounts, verify balances, and merge Gmail alerts."
-      actions={
-        <div className="flex gap-2">
-          <Link href="/transactions">
-            <Button variant="outline" size="sm">
-              View Ledger
-            </Button>
-          </Link>
-          <Link href="/accounts">
-            <Button variant="outline" size="sm">
-              Accounts
-            </Button>
-          </Link>
-        </div>
-      }
     >
       <div className="space-y-6">
         {banner ? (
@@ -268,7 +253,7 @@ export default function StatementsPage() {
               setActiveTab("history");
               setBanner({
                 tone: "ok",
-                text: `Imported "${res.statement.file_name}": ${res.created_transactions} created, ${res.matched_email_transactions} merged with Gmail, ${res.skipped_already_imported} skipped${res.account_created ? " · Created new account!" : ""}${res.rag_document_id ? ` · ${res.embedded_chunks} RAG chunks indexed` : ""}.`,
+                text: `Imported "${res.statement.file_name}": ${res.created_transactions} added, ${res.matched_email_transactions} matched, ${res.skipped_already_imported} already imported${res.removed_assistant_transactions ? `, ${res.removed_assistant_transactions} assistant entries removed because they were absent from the statement` : ""}${res.account_created ? " · New account created" : ""}${res.rag_document_id ? ` · ${res.embedded_chunks} statement details added to AI search` : ""}.`,
               });
             }}
           />

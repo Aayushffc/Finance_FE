@@ -33,6 +33,7 @@ import {
   createRecurringRule,
   deleteRecurringRule,
   detectRecurringPatterns,
+  getDashboardOverview,
   getRecurringForecast,
   listCategoryTaxonomy,
   listRecurringRules,
@@ -93,6 +94,11 @@ export default function RecurringPage() {
     queryFn: () => getRecurringForecast(horizonDays),
   });
 
+  const actualCashflowQuery = useQuery({
+    queryKey: ["dashboard-overview", user?.id, 3],
+    queryFn: () => getDashboardOverview(3),
+  });
+
   const rulesQuery = useQuery({
     queryKey: ["recurring-rules", user?.id, kindFilter, freqFilter, showInactive],
     queryFn: () =>
@@ -115,7 +121,10 @@ export default function RecurringPage() {
     onSuccess: (res) => {
       setBanner({
         tone: "ok",
-        text: `Scanned ${res.scanned_transactions} historical transactions: detected ${res.patterns_detected} patterns (${res.created_rules} created, ${res.updated_rules} updated).`,
+        text:
+          res.patterns_detected > 0
+            ? `Scanned ${res.scanned_transactions} transactions: found ${res.patterns_detected} recurring patterns (${res.created_rules} new, ${res.updated_rules} updated).`
+            : `Scanned ${res.scanned_transactions} transactions and found no recurring patterns. Detection needs at least two similar transactions with a regular interval and amount. Add a rule manually if needed.`,
       });
       refreshAll();
     },
@@ -184,6 +193,7 @@ export default function RecurringPage() {
   });
 
   const forecast = forecastQuery.data;
+  const actualCashflow = actualCashflowQuery.data;
   const rules = rulesQuery.data?.items ?? [];
   const categories = taxonomyQuery.data?.categories ?? [];
 
@@ -206,7 +216,7 @@ export default function RecurringPage() {
 
   return (
     <AppShell
-      title="Recurring Payments & Cashflow"
+      title="Recurring Payments"
       subtitle="Automatically detect subscriptions, rent, EMIs, and salary deposits, and forecast upcoming obligations."
       actions={
         <div className="flex flex-wrap gap-2">
@@ -267,7 +277,49 @@ export default function RecurringPage() {
           ) : null}
         </div>
 
-        {forecastQuery.isLoading ? (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Card>
+            <CardContent className="pt-5">
+              <p className="text-xs font-medium text-slate-500">Actual cashflow this month</p>
+              {actualCashflowQuery.isLoading ? (
+                <LoadingSkeleton className="mt-2 h-7 w-32" />
+              ) : actualCashflow ? (
+                <>
+                  <p className={`mt-1 text-xl font-bold ${Number(actualCashflow.net_cashflow) >= 0 ? "text-emerald-600" : "text-rose-600"}`}>
+                    {formatCurrency(actualCashflow.net_cashflow, actualCashflow.primary_currency)}
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    From posted transactions · income {formatCurrency(actualCashflow.monthly_income, actualCashflow.primary_currency)} · expenses {formatCurrency(actualCashflow.monthly_expenses, actualCashflow.primary_currency)}
+                  </p>
+                </>
+              ) : actualCashflowQuery.isError ? (
+                <div className="mt-2 flex items-center justify-between gap-2">
+                  <p className="text-xs text-slate-500">{actualCashflowQuery.error instanceof ApiClientError ? actualCashflowQuery.error.message : "Actual ledger cashflow is unavailable."}</p>
+                  <button className="text-xs font-medium text-emerald-700" onClick={() => void actualCashflowQuery.refetch()}>Retry</button>
+                </div>
+              ) : <p className="mt-2 text-xs text-slate-500">No ledger summary available yet.</p>}
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent className="pt-5">
+              <p className="text-xs font-medium text-slate-500">Upcoming recurring cashflow</p>
+              <p className="mt-1 text-xl font-bold text-slate-900">
+                {forecast ? formatCurrency(forecast.net_projected_cashflow, currency) : "—"}
+              </p>
+              <p className="mt-1 text-[11px] text-slate-400">
+                Forecast from {rules.filter((rule) => rule.is_active).length} active matching rule(s) · next {horizonDays} days
+              </p>
+            </CardContent>
+          </Card>
+        </div>
+
+        {forecastQuery.isError ? (
+          <ErrorAlert
+            title="Could not load the recurring forecast"
+            message={forecastQuery.error instanceof ApiClientError ? forecastQuery.error.message : "Check the backend connection and retry."}
+            action={<Button size="sm" variant="outline" onClick={() => void forecastQuery.refetch()}>Retry</Button>}
+          />
+        ) : forecastQuery.isLoading ? (
           <div className="grid gap-4 sm:grid-cols-3">
             <LoadingSkeleton className="h-24" />
             <LoadingSkeleton className="h-24" />
@@ -454,8 +506,9 @@ export default function RecurringPage() {
               {chartData.length === 0 ? (
                 <EmptyState
                   icon={<CalendarClock className="h-5 w-5" />}
-                  title="No projected events in this window"
-                  description="Run Detect Patterns or add a manual recurring rule to visualize upcoming cashflow."
+                  title={rules.length === 0 ? "No recurring rules to forecast yet" : "No events due in this window"}
+                  description={rules.length === 0 ? "Scan your imported transactions for patterns or add a rule. Actual transaction cashflow is shown above." : "Your saved rules have no due dates in this forecast window. Try a longer horizon."}
+                  action={rules.length === 0 ? <Button size="sm" variant="outline" onClick={() => detectMutation.mutate()} loading={detectMutation.isPending}><Sparkles className="h-3.5 w-3.5" />Scan transactions</Button> : undefined}
                 />
               ) : (
                 <div className="h-64 w-full">
@@ -484,8 +537,8 @@ export default function RecurringPage() {
             <CardContent>
               {!forecast?.items.length ? (
                 <EmptyState
-                  title="Nothing due soon"
-                  description="No scheduled spends fall inside this horizon."
+                  title={rules.length === 0 ? "No upcoming items yet" : "Nothing due in this window"}
+                  description={rules.length === 0 ? "Add or detect a recurring rule to see upcoming bills and deposits." : "Your active rules do not have a due date in this horizon."}
                 />
               ) : (
                 <div className="max-h-64 space-y-2 overflow-y-auto pr-1 text-xs">
@@ -568,12 +621,18 @@ export default function RecurringPage() {
             </div>
           </CardHeader>
           <CardContent>
-            {rulesQuery.isLoading ? (
+            {rulesQuery.isError ? (
+              <ErrorAlert
+                title="Could not load recurring rules"
+                message={rulesQuery.error instanceof ApiClientError ? rulesQuery.error.message : "Check the backend connection and retry."}
+                action={<Button size="sm" variant="outline" onClick={() => void rulesQuery.refetch()}>Retry</Button>}
+              />
+            ) : rulesQuery.isLoading ? (
               <LoadingSkeleton className="h-40 w-full" />
             ) : rules.length === 0 ? (
               <EmptyState
                 title="No recurring rules yet"
-                description="Click Detect Patterns above to scan transactions, or add a recurring rule manually."
+                description={showInactive ? "There are no rules matching these filters." : "Detect recurring payments from your imported history, or add a rule manually. Forecasts use active rules; actual cashflow above comes from posted transactions."}
               />
             ) : (
               <div className="overflow-x-auto">

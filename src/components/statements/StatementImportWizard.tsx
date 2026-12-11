@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Cpu,
   FileSpreadsheet,
   KeyRound,
   Landmark,
@@ -34,10 +33,8 @@ import {
   saveStatementDraft,
 } from "@/lib/statementDraftStore";
 import {
-  commitStatementImport,
   getStatementImportJobStatus,
-  previewAttachmentStatementImport,
-  previewStatementImport,
+  queueAttachmentPreviewJob,
   queueStatementCommitJob,
   queueStatementPreviewJob,
 } from "@/lib/statementImportApi";
@@ -92,7 +89,6 @@ export function StatementImportWizard({
   const [overrideAccountId, setOverrideAccountId] = useState("");
   const [password, setPassword] = useState("");
   const [useLlm, setUseLlm] = useState(true);
-  const [runInWorker, setRunInWorker] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
   const [preview, setPreview] = useState<StatementImportPreviewResponse | null>(null);
@@ -284,8 +280,7 @@ export function StatementImportWizard({
       } else if (job.commit_result) {
         const res = job.commit_result;
         resetAllDraftState();
-        invalidateLedgerCaches();
-        onCommitted(res);
+        void invalidateLedgerCaches().then(() => onCommitted(res));
       }
     } else if (job.status === "failed") {
       setActiveJobId(null);
@@ -297,14 +292,17 @@ export function StatementImportWizard({
   }, [jobPollQuery.data, activeJobId]);
 
   function invalidateLedgerCaches() {
-    void queryClient.invalidateQueries({ queryKey: ["statements-list"] });
-    void queryClient.invalidateQueries({ queryKey: ["accounts-list"] });
-    void queryClient.invalidateQueries({ queryKey: ["accounts-summary"] });
-    void queryClient.invalidateQueries({ queryKey: ["transactions"] });
-    void queryClient.invalidateQueries({ queryKey: ["merchants"] });
-    void queryClient.invalidateQueries({ queryKey: ["documents-list"] });
-    void queryClient.invalidateQueries({ queryKey: ["dashboard-overview"] });
-    void queryClient.invalidateQueries({ queryKey: ["email-attachments-for-statements"] });
+    return Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["statements-list"] }),
+      queryClient.invalidateQueries({ queryKey: ["accounts-list"] }),
+      queryClient.invalidateQueries({ queryKey: ["accounts-summary"] }),
+      queryClient.invalidateQueries({ queryKey: ["transactions"] }),
+      queryClient.invalidateQueries({ queryKey: ["merchants"] }),
+      queryClient.invalidateQueries({ queryKey: ["documents-list"] }),
+      queryClient.invalidateQueries({ queryKey: ["dashboard-overview"] }),
+      queryClient.invalidateQueries({ queryKey: ["categories-taxonomy"] }),
+      queryClient.invalidateQueries({ queryKey: ["email-attachments-for-statements"] }),
+    ]);
   }
 
   function buildCommitPayload(): StatementImportCommitRequest {
@@ -364,10 +362,8 @@ export function StatementImportWizard({
   const previewFileMutation = useMutation({
     mutationFn: async ({
       pwdOverride,
-      asWorker,
     }: {
       pwdOverride?: string;
-      asWorker?: boolean;
     }) => {
       if (!selectedFileName || !fileBase64) {
         throw new Error("Select a bank or credit card CSV/PDF statement first.");
@@ -380,20 +376,13 @@ export function StatementImportWizard({
         password: effectivePwd.trim() || null,
         use_llm: useLlm,
       };
-      if (asWorker) {
-        return { kind: "job" as const, job: await queueStatementPreviewJob(req) };
-      }
-      return { kind: "direct" as const, res: await previewStatementImport(req) };
+      return queueStatementPreviewJob(req);
     },
-    onSuccess: (out) => {
-      if (out.kind === "job") {
-        setPreviewError(null);
-        setActiveJobId(out.job.job_id);
-        setActiveJobKind("preview");
-        setActiveJobStartedAt(Date.now());
-      } else {
-        applyPreviewResponse(out.res);
-      }
+    onSuccess: (job) => {
+      setPreviewError(null);
+      setActiveJobId(job.job_id);
+      setActiveJobKind("preview");
+      setActiveJobStartedAt(Date.now());
     },
     onError: (err) => {
       setPreviewError(
@@ -409,14 +398,17 @@ export function StatementImportWizard({
       if (!preview?.email_attachment_id) {
         throw new Error("Missing email attachment reference.");
       }
-      return previewAttachmentStatementImport(preview.email_attachment_id, {
+      return queueAttachmentPreviewJob(preview.email_attachment_id, {
         account_id: overrideAccountId || null,
         password: password.trim() || null,
         use_llm: useLlm,
       });
     },
-    onSuccess: (res) => {
-      applyPreviewResponse(res);
+    onSuccess: (job) => {
+      setPreviewError(null);
+      setActiveJobId(job.job_id);
+      setActiveJobKind("preview");
+      setActiveJobStartedAt(Date.now());
     },
     onError: (err) => {
       setPreviewError(
@@ -428,24 +420,15 @@ export function StatementImportWizard({
   });
 
   const commitMutation = useMutation({
-    mutationFn: async ({ asWorker }: { asWorker: boolean }) => {
+    mutationFn: async () => {
       const req = buildCommitPayload();
-      if (asWorker) {
-        return { kind: "job" as const, job: await queueStatementCommitJob(req) };
-      }
-      return { kind: "direct" as const, res: await commitStatementImport(req) };
+      return queueStatementCommitJob(req);
     },
-    onSuccess: (out) => {
-      if (out.kind === "job") {
-        setPreviewError(null);
-        setActiveJobId(out.job.job_id);
-        setActiveJobKind("commit");
-        setActiveJobStartedAt(Date.now());
-      } else {
-        resetAllDraftState();
-        invalidateLedgerCaches();
-        onCommitted(out.res);
-      }
+    onSuccess: (job) => {
+      setPreviewError(null);
+      setActiveJobId(job.job_id);
+      setActiveJobKind("commit");
+      setActiveJobStartedAt(Date.now());
     },
     onError: (err) => {
       setPreviewError(
@@ -482,6 +465,7 @@ export function StatementImportWizard({
     setPreview(null);
     setLines([]);
     setPreviewError(null);
+    setPassword("");
     setActiveJobId(null);
     setActiveJobKind(null);
     onClearExternalPreview?.();
@@ -530,12 +514,6 @@ export function StatementImportWizard({
   const includedCount = lines.filter((l) => l.include).length;
   const pageLines = filteredLines.slice(lineOffset, lineOffset + lineLimit);
   const stmtCurrency = preview?.detected_account?.currency || defaultCurrency;
-  const jobSt = jobPollQuery.data?.status;
-  const waitingLongInWorker =
-    Boolean(activeJobId) &&
-    jobSt === "pending" &&
-    activeJobStartedAt !== null &&
-    Date.now() - activeJobStartedAt > 8000;
 
   return (
     <div className="space-y-5">
@@ -548,15 +526,11 @@ export function StatementImportWizard({
             <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
             <div>
               <p className="font-semibold">
-                Background worker{" "}
-                {activeJobKind === "commit" ? "importing statement & indexing RAG" : "parsing PDF/CSV"}{" "}
-                ({jobSt ?? "pending"})
+                {activeJobKind === "commit" ? "Importing your statement" : "Reading your statement"}{" "}
+                (In progress)
               </p>
               <p className="text-[11px] text-indigo-700">
-                You can safely switch pages — progress is saved and will resume here automatically.
-                {waitingLongInWorker
-                  ? " Waiting for `uv run finance worker` to claim this job."
-                  : ""}
+                You can switch pages. We will update your accounts and transactions when it finishes.
               </p>
             </div>
           </div>
@@ -661,7 +635,6 @@ export function StatementImportWizard({
                           } else {
                             previewFileMutation.mutate({
                               pwdOverride: password,
-                              asWorker: runInWorker,
                             });
                           }
                         }}
@@ -684,17 +657,6 @@ export function StatementImportWizard({
                   options={accountOptions}
                 />
               </div>
-              <div className="space-y-1">
-                <Label htmlFor="stmt-pdf-pwd">PDF Password (optional)</Label>
-                <Input
-                  id="stmt-pdf-pwd"
-                  type="password"
-                  className="bg-white"
-                  placeholder="Enter if encrypted"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                />
-              </div>
               <div className="flex flex-col justify-end gap-2 sm:col-span-2 lg:col-span-1">
                 <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
                   <label className="flex cursor-pointer items-center gap-1.5">
@@ -703,24 +665,16 @@ export function StatementImportWizard({
                       checked={useLlm}
                       onChange={(e) => setUseLlm(e.target.checked)}
                     />
-                    Groq AI fallback
-                  </label>
-                  <label className="flex cursor-pointer items-center gap-1.5">
-                    <input
-                      type="checkbox"
-                      checked={runInWorker}
-                      onChange={(e) => setRunInWorker(e.target.checked)}
-                    />
-                    Background worker
+                    Use AI for more accurate extraction
                   </label>
                 </div>
                 <Button
                   loading={previewFileMutation.isPending}
                   disabled={!selectedFileName || !fileBase64 || Boolean(activeJobId)}
-                  onClick={() => previewFileMutation.mutate({ asWorker: runInWorker })}
+                  onClick={() => previewFileMutation.mutate({})}
                 >
-                  {runInWorker ? <Cpu className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />}
-                  {runInWorker ? "Queue Parse in Worker" : "Parse & Preview"}
+                  <Sparkles className="h-4 w-4" />
+                  Read Statement
                 </Button>
               </div>
             </div>
@@ -759,22 +713,12 @@ export function StatementImportWizard({
               </Button>
               <Button
                 size="sm"
-                variant="outline"
-                loading={commitMutation.isPending && commitMutation.variables?.asWorker === true}
+                loading={commitMutation.isPending}
                 disabled={Boolean(activeJobId)}
-                onClick={() => commitMutation.mutate({ asWorker: true })}
-              >
-                <Cpu className="h-3.5 w-3.5 text-indigo-600" />
-                Import in Worker
-              </Button>
-              <Button
-                size="sm"
-                loading={commitMutation.isPending && commitMutation.variables?.asWorker === false}
-                disabled={Boolean(activeJobId)}
-                onClick={() => commitMutation.mutate({ asWorker: false })}
+                onClick={() => commitMutation.mutate()}
               >
                 <CheckCircle2 className="h-4 w-4" />
-                Approve &amp; Import ({includedCount})
+                Approve {includedCount} &amp; Import
               </Button>
             </div>
           </div>
