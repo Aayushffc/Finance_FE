@@ -64,6 +64,7 @@ function ConnectionsContent() {
   const [useLlmFallback, setUseLlmFallback] = useState(true);
   const [fullSync, setFullSync] = useState(false);
   const [banner, setBanner] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
+  const [dismissedBackfillJobId, setDismissedBackfillJobId] = useState<string | null>(null);
   const [verifyInfo, setVerifyInfo] = useState<GmailProfileVerifyResponse | null>(null);
   const [lastSyncResult, setLastSyncResult] = useState<GmailSyncSummaryResponse | null>(null);
   const hadActiveJobRef = useRef(false);
@@ -285,7 +286,7 @@ function ConnectionsContent() {
       <div className="space-y-6">
         {banner ? (
           banner.tone === "err" ? (
-            <ErrorAlert message={banner.text} />
+            <ErrorAlert message={banner.text} onDismiss={() => setBanner(null)} />
           ) : (
             <div className="flex items-center gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
               <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
@@ -294,10 +295,14 @@ function ConnectionsContent() {
           )
         ) : null}
 
-        {featuredBackfillJob ? (
+        {featuredBackfillJob && featuredBackfillJob.id !== dismissedBackfillJobId ? (
           <BackfillProgressBanner
             job={featuredBackfillJob}
-            onRetry={(jobId) => retryJobMutation.mutate(jobId)}
+            onRetry={(jobId) => {
+              setDismissedBackfillJobId(null);
+              retryJobMutation.mutate(jobId);
+            }}
+            onDismiss={setDismissedBackfillJobId}
             retrying={retryJobMutation.isPending}
           />
         ) : null}

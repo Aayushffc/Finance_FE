@@ -176,12 +176,17 @@ export default function SettingsPage() {
                 <div className="mb-3 flex items-center justify-between">
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900">
                     <Activity className="h-3.5 w-3.5 text-indigo-600" />
-                    Live AI Metrics
+                    AI Activity on This Server
                   </span>
                   <span className="text-[11px] text-slate-500">
-                    Avg {metricsQuery.data.mean_latency_ms} ms
+                    {metricsQuery.data.total_agent_runs > 0
+                      ? `Avg ${metricsQuery.data.mean_latency_ms} ms`
+                      : "No completed runs yet"}
                   </span>
                 </div>
+                <p className="mb-3 text-[11px] text-slate-500">
+                  These are in-memory totals for requests handled by this API process across all users. They reset on restart and each API worker has separate counters.
+                </p>
                 <dl className="grid grid-cols-3 gap-3 text-xs">
                   <div>
                     <dt className="text-[11px] text-slate-400">Agent Runs</dt>

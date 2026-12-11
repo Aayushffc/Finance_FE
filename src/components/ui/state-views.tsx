@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { AlertTriangle, Inbox } from "lucide-react";
+import { AlertTriangle, Inbox, X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
@@ -37,10 +37,12 @@ export function ErrorAlert({
   title = "Something went wrong",
   message,
   action,
+  onDismiss,
 }: {
   title?: string;
   message: string;
   action?: ReactNode;
+  onDismiss?: () => void;
 }) {
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-rose-200 bg-rose-50/80 p-4 text-rose-900 sm:flex-row sm:items-center sm:justify-between">
@@ -52,6 +54,16 @@ export function ErrorAlert({
         </div>
       </div>
       {action ? <div className="shrink-0">{action}</div> : null}
+      {onDismiss ? (
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label="Dismiss error message"
+          className="ml-auto shrink-0 rounded-md p-1 text-rose-600 hover:bg-rose-100"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      ) : null}
     </div>
   );
 }

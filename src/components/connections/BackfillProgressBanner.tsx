@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, CheckCircle2, Clock, Loader2, RefreshCw, Terminal } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Clock, Loader2, RefreshCw, Terminal, X } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import type { IngestionJob } from "@/types/api";
 interface BackfillProgressBannerProps {
   job: IngestionJob;
   onRetry: (jobId: string) => void;
+  onDismiss?: (jobId: string) => void;
   retrying?: boolean;
 }
 
@@ -28,6 +29,7 @@ function readDetailNumber(details: Record<string, unknown> | null, key: string):
 export function BackfillProgressBanner({
   job,
   onRetry,
+  onDismiss,
   retrying = false,
 }: BackfillProgressBannerProps) {
   const isRunning = job.status === "running";
@@ -106,17 +108,32 @@ export function BackfillProgressBanner({
           </div>
         </div>
 
-        {isFailed ? (
-          <Button
-            size="sm"
-            variant="outline"
-            loading={retrying}
-            onClick={() => onRetry(job.id)}
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Retry Now
-          </Button>
-        ) : null}
+        <div className="flex items-center gap-1">
+          {isFailed && job.retry_count >= job.max_retries ? (
+            <span className="text-[11px] text-slate-500">Automatic retries exhausted</span>
+          ) : null}
+          {isFailed ? (
+            <Button
+              size="sm"
+              variant="outline"
+              loading={retrying}
+              onClick={() => onRetry(job.id)}
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Retry Now
+            </Button>
+          ) : null}
+          {onDismiss ? (
+            <button
+              type="button"
+              onClick={() => onDismiss(job.id)}
+              aria-label="Dismiss sync diagnostic"
+              className="rounded-md p-1.5 text-slate-500 hover:bg-white/80 hover:text-slate-900"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {/* Live counters */}
