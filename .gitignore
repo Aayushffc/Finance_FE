@@ -8,7 +8,6 @@ out/
 build/
 
 # Environment
-.env*
 !.env.example
 
 # TypeScript
@@ -17,3 +16,4 @@ next-env.d.ts
 
 # Logs
 npm-debug.log*
+config.bat

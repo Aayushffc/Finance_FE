@@ -123,15 +123,17 @@ Statement drafts are intentionally user-scoped so a user can resume a queued job
 
 ## Deployment
 
-The frontend is deployed separately from the backend. For Vercel, select `Finance_FE` as the project root and configure:
+For self-hosted Docker deployment alongside the backend, worker, and PostgreSQL (`pgvector`), see the root [Docker & `.env` Setup Guide](../DOCKER_AND_ENV_SETUP.md) and [`Dockerfile`](Dockerfile).
+
+When building or deploying the frontend standalone, configure these build-time public variables:
 
 | Variable | Example | Notes |
 |---|---|---|
-| `NEXT_PUBLIC_API_BASE_URL` | `https://api.example.com` | Public origin for the FastAPI service. |
+| `NEXT_PUBLIC_API_BASE_URL` | `http://localhost:8000` | Browser-reachable origin for the FastAPI service (embedded at build time). |
 | `NEXT_PUBLIC_API_V1_PREFIX` | `/api/v1` | Versioned API prefix. |
 | `NEXT_PUBLIC_APP_NAME` | `FinSight AI` | Browser-visible app name. |
 
-After changing environment values, rebuild/redeploy the frontend. Configure backend `CORS_ORIGINS` and `FRONTEND_URL` for the actual deployed frontend origin. Google OAuth callback URLs belong to the backend domain. Run and monitor the backend worker separately; deploying the web app does not run queued imports.
+After changing `NEXT_PUBLIC_*` environment values, rebuild the frontend image/bundle. Configure backend `CORS_ORIGINS` and `FRONTEND_URL` for the actual frontend origin. Google OAuth callback URLs belong to the backend domain. Run and monitor the backend worker separately; deploying the web app does not run queued imports.
 
 ## Troubleshooting
 
