@@ -1,0 +1,11 @@
+.git
+.next
+.next-verify
+out
+build
+node_modules
+.env*
+!.env.example
+*.tsbuildinfo
+npm-debug.log*
+docs
